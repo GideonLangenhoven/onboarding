@@ -161,7 +161,7 @@ export default function TalkLine({
       <div className="max-h-80 space-y-3 overflow-y-auto pr-1" aria-live="polite">
         {turns.map((turn, index) =>
           turn.role === "assistant" ? (
-            <div key={index} className="max-w-[90%]">
+            <div key={index} className="fade-in max-w-[90%]">
               <p className="rounded-2xl rounded-tl-md bg-white px-4 py-2.5 text-[15px] leading-relaxed shadow-[0_1px_2px_rgba(19,21,18,0.05)] ring-1 ring-line">
                 {turn.content}
               </p>
@@ -197,7 +197,7 @@ export default function TalkLine({
               )}
             </div>
           ) : (
-            <p key={index} className="ml-auto max-w-[85%] rounded-2xl rounded-tr-md bg-accent px-4 py-2.5 text-[15px] leading-relaxed text-white">
+            <p key={index} className="fade-in ml-auto max-w-[85%] rounded-2xl rounded-tr-md bg-accent px-4 py-2.5 text-[15px] leading-relaxed text-white">
               {turn.content}
             </p>
           ),
@@ -239,7 +239,7 @@ export default function TalkLine({
             aria-pressed={listening}
             aria-label={listening ? "Stop listening" : "Talk instead of typing"}
             className={`flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full border transition ${
-              listening ? "animate-pulse border-accent bg-accent text-white" : "border-line-strong bg-white text-ink hover:bg-bg"
+              listening ? "mic-live border-accent bg-accent text-white" : "border-line-strong bg-white text-ink hover:bg-bg"
             }`}
           >
             <MicIcon />

@@ -83,6 +83,51 @@ body {
   animation: fade-in 0.35s var(--ease) both;
 }
 
+/* Each step slides in the way the client is going. */
+.step-in {
+  animation: step-in 0.4s var(--ease) both;
+}
+
+.step-in[data-dir="back"] {
+  animation-name: step-in-back;
+}
+
+/* A tick or badge pops in. */
+.pop {
+  animation: pop 0.45s var(--ease) both;
+}
+
+/* The mic ripples while it listens. */
+.mic-live {
+  position: relative;
+}
+
+.mic-live::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border: 2px solid rgb(var(--accent));
+  border-radius: inherit;
+  pointer-events: none;
+  animation: ripple 1.4s ease-out infinite;
+}
+
+/* Going live and the first booking: a burst of the brand's colours. */
+.confetti {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.confetti span {
+  position: absolute;
+  top: -16px;
+  border-radius: 2px;
+  animation: confetti-fall 2.4s cubic-bezier(0.25, 0.6, 0.45, 1) both;
+}
+
 @keyframes fade-in {
   from {
     opacity: 0;
@@ -90,9 +135,68 @@ body {
   }
 }
 
+@keyframes step-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+
+@keyframes step-in-back {
+  from {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+}
+
+@keyframes pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes ripple {
+  from {
+    opacity: 0.8;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
+@keyframes confetti-fall {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--drift), 100vh, 0) rotate(var(--spin));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .fade-in {
+  .fade-in,
+  .step-in,
+  .pop {
     animation: none;
+  }
+  .mic-live::after {
+    animation: none;
+    opacity: 0.5;
+  }
+  .confetti {
+    display: none;
   }
 }
 

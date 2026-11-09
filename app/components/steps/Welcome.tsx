@@ -77,7 +77,8 @@ export function Welcome({ values, businessName, mode, setMode, goNext }: StepCon
           {STAGES.map(([title, detail], i) => (
             <li
               key={title}
-              className={`flex gap-3 rounded-xl border p-3.5 ${i === 0 ? "border-accent/30 bg-mint/40" : "border-line bg-bg/60"}`}
+              className={`fade-in flex gap-3 rounded-xl border p-3.5 ${i === 0 ? "border-accent/30 bg-mint/40" : "border-line bg-bg/60"}`}
+              style={{ animationDelay: `${150 + i * 90}ms` }}
             >
               <span
                 className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${

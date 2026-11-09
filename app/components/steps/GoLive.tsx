@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { callWizard } from "../../lib/api";
+import Confetti from "../Confetti";
 import { countSlots, duration, money, type Readiness, type StepContext } from "../../lib/onboarding";
 import { describeTier, readTiers } from "./Refunds";
 
@@ -142,7 +143,7 @@ function Todo({ done, title, children }: { done: boolean; title: string; childre
     <li className="flex gap-3">
       <span
         className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs ${
-          done ? "bg-accent text-white" : "border-2 border-line-strong bg-white"
+          done ? "pop bg-accent text-white" : "border-2 border-line-strong bg-white"
         }`}
         aria-hidden="true"
       >
@@ -223,11 +224,12 @@ export function Finish({ token, bookingSiteUrl, adminUrl, businessName, values, 
 
   return (
     <div className="space-y-7">
+      {booking && <Confetti />}
       <p className="text-[17px]">
         <strong>{businessName}</strong> is open for bookings. Here&apos;s everything you need.
       </p>
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="fade-in grid gap-3 sm:grid-cols-2" style={{ animationDelay: "120ms" }}>
         <div className="flex flex-col rounded-xl border border-line p-5">
           <p className="eyebrow">Your booking site</p>
           <p className="mt-2 break-all font-mono text-sm">{bookingSiteUrl.replace(/^https?:\/\//, "") || "Coming by email"}</p>
@@ -256,7 +258,7 @@ export function Finish({ token, bookingSiteUrl, adminUrl, businessName, values, 
         </div>
       </div>
 
-      <div>
+      <div className="fade-in" style={{ animationDelay: "240ms" }}>
         <p className="field mb-3">Three things to finish today</p>
         <ol className="space-y-4">
           <Todo done={false} title="Set your dashboard password">
@@ -296,7 +298,7 @@ export function Finish({ token, bookingSiteUrl, adminUrl, businessName, values, 
         </ol>
       </div>
 
-      <div>
+      <div className="fade-in" style={{ animationDelay: "360ms" }}>
         <p className="field mb-3">What comes next</p>
         <ol className="space-y-2">
           <Stage n={2} title="Look professional" when="this week">

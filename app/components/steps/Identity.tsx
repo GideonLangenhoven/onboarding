@@ -170,8 +170,8 @@ export function Find({ token, values, set, site, setSite }: StepContext) {
 
       {candidates.length > 0 && (
         <ul className="space-y-2" aria-label="Matches on Google">
-          {candidates.map((candidate) => (
-            <li key={candidate.place_id}>
+          {candidates.map((candidate, i) => (
+            <li key={candidate.place_id} className="fade-in" style={{ animationDelay: `${i * 70}ms` }}>
               <button
                 type="button"
                 onClick={() => choose(candidate)}
@@ -187,8 +187,8 @@ export function Find({ token, values, set, site, setSite }: StepContext) {
       )}
 
       {linked && (
-        <p className="flex items-center gap-2 rounded-lg bg-mint/60 px-3.5 py-2.5 text-sm text-accent-dark">
-          <span aria-hidden="true">★</span> Linked to Google. Your reviews will show on your booking site.
+        <p className="fade-in flex items-center gap-2 rounded-lg bg-mint/60 px-3.5 py-2.5 text-sm text-accent-dark">
+          <span className="pop inline-block" style={{ animationDelay: "150ms" }} aria-hidden="true">★</span> Linked to Google. Your reviews will show on your booking site.
         </p>
       )}
 

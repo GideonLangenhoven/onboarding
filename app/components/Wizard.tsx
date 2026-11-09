@@ -37,6 +37,7 @@ import { Finish, Review } from "./steps/GoLive";
 import Preview from "./Preview";
 import TalkLine from "./TalkLine";
 import Mark from "./Mark";
+import Confetti from "./Confetti";
 
 const SCREENS: Record<string, ComponentType<StepContext>> = {
   welcome: Welcome,
@@ -54,6 +55,28 @@ const OWN_BUTTON = new Set(["welcome", "review", "finish"]);
 
 /** Held as JSON strings in `values` so every answer is one flat string map. */
 const JSON_KEYS = new Set(["refund_policy_tiers"]);
+
+/** Ring the boxes on this step that `apply` changes, so the client sees what the assistant filled in. */
+function flashChanged(apply: () => void) {
+  const root = document.getElementById("wizard-step");
+  if (!root || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return apply();
+  const fields = () => Array.from(root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea"));
+  const before = new Map(fields().map((el) => [el, el.value]));
+  apply();
+  // Two frames: React commits the new values, then the browser paints them.
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      const accent = getComputedStyle(root).getPropertyValue("--accent").trim();
+      for (const el of fields()) {
+        if (before.get(el) === el.value) continue;
+        el.animate([{ boxShadow: `0 0 0 4px rgb(${accent} / 0.35)` }, { boxShadow: `0 0 0 4px rgb(${accent} / 0)` }], {
+          duration: 1200,
+          easing: "ease-out",
+        });
+      }
+    }),
+  );
+}
 
 type Session = {
   business_name?: string;
@@ -219,6 +242,9 @@ export default function Wizard({ token, session }: { token: string; session: Ses
   const [note, setNote] = useState("");
   const [parked, setParked] = useState<{ email: string; admin_url: string; admin_email_sent: boolean } | null>(null);
   const [parking, setParking] = useState(false);
+  // Which way the next step slides in, and whether going live just happened.
+  const [dir, setDir] = useState<"forward" | "back">("forward");
+  const [celebrate, setCelebrate] = useState(false);
 
   const dirty = useRef(false);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -251,20 +277,21 @@ export default function Wizard({ token, session }: { token: string; session: Ses
 
   /** What the assistant heard, put into the same boxes the client would type in. */
   const fill = useCallback(
-    (fills: Record<string, FillValue>) => {
-      const patch: Values = {};
-      const tourFills: Record<string, FillValue> = {};
-      for (const [key, value] of Object.entries(fills)) {
-        if (key.startsWith("tour.")) tourFills[key] = value;
-        else if (JSON_KEYS.has(key)) patch[key] = JSON.stringify(value);
-        else patch[key] = Array.isArray(value) ? value.join(", ") : String(value);
-      }
-      if (Object.keys(patch).length) set(patch);
-      if (Object.keys(tourFills).length) {
-        dirty.current = true;
-        setToursState((current) => applyTourFills(current, tourFills));
-      }
-    },
+    (fills: Record<string, FillValue>) =>
+      flashChanged(() => {
+        const patch: Values = {};
+        const tourFills: Record<string, FillValue> = {};
+        for (const [key, value] of Object.entries(fills)) {
+          if (key.startsWith("tour.")) tourFills[key] = value;
+          else if (JSON_KEYS.has(key)) patch[key] = JSON.stringify(value);
+          else patch[key] = Array.isArray(value) ? value.join(", ") : String(value);
+        }
+        if (Object.keys(patch).length) set(patch);
+        if (Object.keys(tourFills).length) {
+          dirty.current = true;
+          setToursState((current) => applyTourFills(current, tourFills));
+        }
+      }),
     [set],
   );
 
@@ -452,6 +479,7 @@ export default function Wizard({ token, session }: { token: string; session: Ses
   function move(to: number) {
     setValidationError("");
     const next = Math.min(Math.max(to, 0), STEPS.length - 1);
+    setDir(next < index ? "back" : "forward");
     setIndex(next);
     setReached((r) => Math.max(r, next));
   }
@@ -551,6 +579,7 @@ export default function Wizard({ token, session }: { token: string; session: Ses
       setReadiness(next);
       setValues((current) => ({ ...current, subscription_status: "ACTIVE" }));
       track({ stage: 1, screen: step.id, event: "finish", ms: msOnScreen() });
+      setCelebrate(true);
       move(FINISH_INDEX);
     },
     readiness,
@@ -572,6 +601,7 @@ export default function Wizard({ token, session }: { token: string; session: Ses
 
   return (
     <div className="min-h-dvh">
+      {celebrate && <Confetti />}
       <header className="sticky top-0 z-20 border-b border-line bg-bg/85 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-7xl items-center gap-3 px-4 sm:px-6">
           <Mark />
@@ -625,7 +655,7 @@ export default function Wizard({ token, session }: { token: string; session: Ses
                     <span
                       className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] ${
                         done
-                          ? "bg-accent text-white"
+                          ? "pop bg-accent text-white"
                           : current
                             ? "border-2 border-accent bg-white"
                             : "border border-line-strong bg-white"
@@ -667,7 +697,9 @@ export default function Wizard({ token, session }: { token: string; session: Ses
           ) : (
           <form
             key={step.id}
-            className="fade-in"
+            id="wizard-step"
+            data-dir={dir}
+            className="step-in"
             noValidate
             onSubmit={(event) => {
               event.preventDefault();
