@@ -89,7 +89,7 @@ const WHERE = [
   },
 ];
 
-export function WhatsApp({ token, creds, businessName, refresh }: StepContext) {
+export function WhatsApp({ token, creds, businessName, refresh }: Pick<StepContext, "token" | "creds" | "businessName" | "refresh">) {
   const signup = creds.wa_signup || null;
   const [phone, setPhone] = useState<Phone | null>(null);
   const [reconnect, setReconnect] = useState(false);

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { callWizard } from "../lib/api";
-import { adminUrlFor } from "../lib/onboarding";
+import { adminUrlFor, type Credentials } from "../lib/onboarding";
 import Mark from "./Mark";
 import Wizard from "./Wizard";
+import { WhatsApp } from "./steps/WhatsApp";
 
 type Session = {
   valid?: boolean;
@@ -114,6 +115,63 @@ export function DeadEnd({ reason }: { reason: string }) {
   );
 }
 
+/**
+ * The WhatsApp screen on its own, for a business that is already live. Settings in the
+ * operator's dashboard opens it with a one-hour "whatsapp-connect" link, because Meta's
+ * sign-in window is only approved for this address.
+ */
+function ConnectWhatsApp({ token, session }: { token: string; session: Session }) {
+  const [creds, setCreds] = useState<Credentials | null>(null);
+  const [reason, setReason] = useState("");
+
+  const refresh = useCallback(
+    () =>
+      callWizard<{ creds?: Credentials }>("get-state", token)
+        .then((data) => setCreds(data.creds || {}))
+        .catch((caught: Error) => setReason(caught.message)),
+    [token],
+  );
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  if (reason && !creds) return <DeadEnd reason={reason} />;
+
+  return (
+    <div className="mx-auto min-h-dvh max-w-2xl px-4 py-10">
+      <div className="mb-8 flex items-center gap-2.5">
+        <Mark />
+        <span className="font-semibold">Booking·Tours</span>
+      </div>
+      <div className="card fade-in">
+        <p className="eyebrow">WhatsApp</p>
+        <h1 className="mt-2 font-display text-[1.75rem] font-semibold leading-tight tracking-tight sm:text-[2.1rem]">
+          Connect your WhatsApp number
+        </h1>
+        <p className="mt-2 max-w-xl text-[15px] text-muted">
+          Guests message this number and your assistant replies, day and night. It takes about five minutes with your
+          phone next to you. Once it shows as connected, close this tab and go back to your dashboard.
+        </p>
+        <div className="mt-7">
+          {creds ? (
+            <WhatsApp token={token} creds={creds} businessName={session.business_name || "Your business"} refresh={refresh} />
+          ) : (
+            <p className="text-sm text-muted" role="status">
+              Opening your WhatsApp setup
+            </p>
+          )}
+        </div>
+        {reason && (
+          <p className="mt-6 rounded-lg border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger" role="alert">
+            {reason}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function Gate({ token }: { token: string }) {
   const [session, setSession] = useState<Session | null>(null);
   const [reason, setReason] = useState("");
@@ -147,6 +205,8 @@ export default function Gate({ token }: { token: string }) {
       </div>
     );
   }
+
+  if (session.wizard_step === "whatsapp-connect") return <ConnectWhatsApp token={token} session={session} />;
 
   return <Wizard token={token} session={session} />;
 }
