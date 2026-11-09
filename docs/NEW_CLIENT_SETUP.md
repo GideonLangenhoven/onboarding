@@ -23,7 +23,11 @@ find yourself adding one, something has gone wrong. All privileged work happens 
 1. A super admin generates an invite token in the platform admin. That creates a skeleton tenant and
    returns a link of the form `https://onboarding.bookingtours.co.za?token=<uuid>`.
 2. Send the client that link and get them on a call.
-3. The client answers twelve short screens, with a live preview of their booking site beside them.
+3. This wizard is stage 1 of four: take a paid booking. The first screen shows all four stages and
+   asks "Talk it through, or fill in the forms?". Talk mode puts an assistant on every screen that
+   fills the boxes from what the client types or says out loud; prices, seats and lengths wait for a
+   tap. They can switch at any time. Then six short screens: find on Google, where bookings go,
+   meeting point, cancellation policy, first tour, review. Each has a "What is this?" explainer.
    Every answer autosaves onto the real tenant as they advance, so a refresh or a dropped call
    resumes where they left off.
 4. The review screen summarises everything with an Edit link per section. Pressing Go live turns the
@@ -33,14 +37,20 @@ find yourself adding one, something has gone wrong. All privileged work happens 
    left: set a password, connect Yoco in dashboard Settings (the wizard no longer takes the key,
    the edge function refuses it), and make a paid test booking. The wizard polls for that booking
    and closes the invite once it lands.
-6. WhatsApp is display only. The client is never asked for a token. The platform owner connects the
-   number separately.
+6. Logo, colours, photos and headline (stage 2), what to bring, waivers and FAQs (stage 3) and
+   marketing (stage 4) live in the dashboard under Setup. The website the client gives on the Google
+   screen is read in the background (`draft-site`), so stage 2 opens already drafted.
+7. WhatsApp is its own session. The wizard never asks for a token; it is connected later from the
+   dashboard.
+8. Every screen open, finish, "What is this?" tap, mode switch and assistant question is recorded
+   in `setup_events`. Super admins see who is stuck where under Super Admin, Setup progress.
 
 ## What the agent should watch for on the call
 
-- The address screen can look the business up on Google. If that comes back empty or unavailable,
-  the client types their address in by hand and nothing is lost.
-- The brand screen can read an existing website. Same story, it degrades to picking colours.
+- The Google screen fills the address, the reviews link and the time zone. If that comes back empty
+  or unavailable, the client types their address in by hand and nothing is lost.
+- If Google knows their website, it is read straight away. A site that can't be read only means
+  stage 2 starts empty.
 - The tours screen shows a live count of the departures about to be created. Sanity check it with
   the client before pressing Next, especially the end date.
 - A tour that already has departures starts with no new date ranges, so pressing Next again does not

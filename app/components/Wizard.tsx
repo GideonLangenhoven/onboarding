@@ -3,13 +3,19 @@
 import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
 import { callWizard } from "../lib/api";
 import {
+  DAY_LABELS,
   adminUrlFor,
+  applyTourFills,
   emptyRange,
   emptyTour,
   type Credentials,
+  type FillValue,
   type Readiness,
+  type SetupMode,
+  type SiteSummary,
   type StepContext,
   type TourDraft,
+  type TrackEvent,
   type Values,
 } from "../lib/onboarding";
 import {
@@ -20,31 +26,25 @@ import {
   STEPS,
   stepIndexForSection,
   type Section,
+  type Step,
 } from "../lib/steps";
-import { Business, Location } from "./steps/Identity";
-import { Headline, Look } from "./steps/Branding";
-import { Guests, Meeting } from "./steps/Operations";
+import { Business, Find } from "./steps/Identity";
+import { Meeting } from "./steps/Operations";
 import { Refunds } from "./steps/Refunds";
 import { Tours } from "./steps/Tours";
-import { Assistant } from "./steps/Faqs";
-import { WhatsApp } from "./steps/WhatsApp";
 import { Welcome } from "./steps/Welcome";
 import { Finish, Review } from "./steps/GoLive";
 import Preview from "./Preview";
+import TalkLine from "./TalkLine";
 import Mark from "./Mark";
 
 const SCREENS: Record<string, ComponentType<StepContext>> = {
   welcome: Welcome,
+  find: Find,
   business: Business,
-  location: Location,
-  look: Look,
-  headline: Headline,
   meeting: Meeting,
-  guests: Guests,
   refunds: Refunds,
   tours: Tours,
-  assistant: Assistant,
-  whatsapp: WhatsApp,
   review: Review,
   finish: Finish,
 };
@@ -53,7 +53,7 @@ const SCREENS: Record<string, ComponentType<StepContext>> = {
 const OWN_BUTTON = new Set(["welcome", "review", "finish"]);
 
 /** Held as JSON strings in `values` so every answer is one flat string map. */
-const JSON_KEYS = new Set(["refund_policy_tiers", "faq_json"]);
+const JSON_KEYS = new Set(["refund_policy_tiers"]);
 
 type Session = {
   business_name?: string;
@@ -67,6 +67,7 @@ type State = {
   tours?: Record<string, unknown>[];
   creds?: Credentials;
   wizard_step?: string;
+  setup?: { mode: SetupMode | null; site: SiteSummary | null };
 };
 
 function toValues(business: Record<string, unknown>): Values {
@@ -97,11 +98,108 @@ function toTours(rows: Record<string, unknown>[]): TourDraft[] {
   });
 }
 
+/**
+ * This screen's answers as the assistant sees them, keyed like step.fields. An
+ * unnamed tour is still our placeholder (2 hours, 10 seats, daily at 09:00), so
+ * the assistant isn't told those as if the client had said them.
+ */
+function talkValues(step: Step, values: Values, tours: TourDraft[]) {
+  const last = tours[tours.length - 1];
+  const tour = last?.name.trim() ? last : undefined;
+  const range = tour?.ranges[0];
+  const fromTour: Record<string, string> = tour
+    ? {
+        "tour.name": tour.name,
+        "tour.price": tour.base_price_per_person,
+        "tour.duration_minutes": tour.duration_minutes,
+        "tour.capacity": tour.default_capacity,
+        "tour.description": tour.description,
+        "tour.times": range ? range.times.filter(Boolean).join(", ") : "",
+        "tour.days": range ? range.days_of_week.map((d) => DAY_LABELS[d]).join(", ") : "",
+      }
+    : {};
+  const out: Record<string, string> = {};
+  for (const field of step.fields || []) {
+    const value = field.key.startsWith("tour.") ? fromTour[field.key] : values[field.key];
+    if (value) out[field.key] = value;
+  }
+  return out;
+}
+
 function Check() {
   return (
     <svg viewBox="0 0 16 16" className="h-3 w-3" aria-hidden="true">
       <path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
+  );
+}
+
+/** "What is this?" plus, where the assistant can help, the talk or type switch. */
+function ScreenHead({
+  step,
+  mode,
+  onMode,
+  onExplain,
+}: {
+  step: Step;
+  mode: SetupMode;
+  onMode: (mode: SetupMode) => void;
+  onExplain: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const talkable = Boolean(step.fields?.length);
+  if (!step.explain && !talkable) return null;
+
+  return (
+    <div className="mt-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {step.explain ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={`explain-${step.id}`}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-accent underline-offset-4 hover:underline"
+            onClick={() => {
+              if (!open) onExplain();
+              setOpen(!open);
+            }}
+          >
+            <svg viewBox="0 0 20 20" className="h-4 w-4" aria-hidden="true">
+              <circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+              <path d="M10 9v4.5M10 6.2v.1" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+            </svg>
+            {open ? "Hide" : "What is this?"}
+          </button>
+        ) : (
+          <span />
+        )}
+        {talkable && (
+          <div role="group" aria-label="How you answer" className="inline-flex rounded-full border border-line-strong bg-white p-0.5 text-[13px]">
+            {(["talk", "type"] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={mode === option}
+                onClick={() => onMode(option)}
+                className={`rounded-full px-3 py-1 transition ${
+                  mode === option ? "bg-accent font-medium text-white" : "text-muted hover:text-ink"
+                }`}
+              >
+                {option === "talk" ? "Talk it through" : "Fill in forms"}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {open && step.explain && (
+        <p
+          id={`explain-${step.id}`}
+          className="fade-in mt-3 max-w-xl rounded-xl bg-mint/50 px-4 py-3 text-[15px] leading-relaxed text-accent-dark"
+        >
+          {step.explain}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -112,6 +210,8 @@ export default function Wizard({ token, session }: { token: string; session: Ses
   const [index, setIndex] = useState(0);
   const [reached, setReached] = useState(0);
   const [readiness, setReadiness] = useState<Readiness | null>(null);
+  const [mode, setMode] = useState<SetupMode | null>(null);
+  const [site, setSite] = useState<SiteSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const [error, setError] = useState("");
@@ -123,10 +223,11 @@ export default function Wizard({ token, session }: { token: string; session: Ses
   const dirty = useRef(false);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const heading = useRef<HTMLHeadingElement>(null);
+  const opened = useRef<{ id: string; at: number } | null>(null);
 
   const step = STEPS[index];
-  // v2: the step list was renumbered, so positions saved by the old wizard are meaningless.
-  const storageKey = `bookingtours-wizard-v2-step-${token}`;
+  // v3: setup stages renumbered the steps, so positions saved by the old wizard are meaningless.
+  const storageKey = `bookingtours-wizard-v3-step-${token}`;
   // Once go-live has run the server refuses save-step, so nothing before it is editable.
   const live = values.subscription_status === "ACTIVE";
 
@@ -140,10 +241,42 @@ export default function Wizard({ token, session }: { token: string; session: Ses
     setToursState(next);
   }, []);
 
+  /** Best effort: tracking never slows or interrupts the client. */
+  const track = useCallback(
+    (event: TrackEvent) => {
+      callWizard("track", token, { events: [event] }).catch(() => {});
+    },
+    [token],
+  );
+
+  /** What the assistant heard, put into the same boxes the client would type in. */
+  const fill = useCallback(
+    (fills: Record<string, FillValue>) => {
+      const patch: Values = {};
+      const tourFills: Record<string, FillValue> = {};
+      for (const [key, value] of Object.entries(fills)) {
+        if (key.startsWith("tour.")) tourFills[key] = value;
+        else if (JSON_KEYS.has(key)) patch[key] = JSON.stringify(value);
+        else patch[key] = Array.isArray(value) ? value.join(", ") : String(value);
+      }
+      if (Object.keys(patch).length) set(patch);
+      if (Object.keys(tourFills).length) {
+        dirty.current = true;
+        setToursState((current) => applyTourFills(current, tourFills));
+      }
+    },
+    [set],
+  );
+
   const load = useCallback(async () => {
     const data = await callWizard<State>("get-state", token);
-    setValues(toValues(data.business || {}));
+    const business = toValues(data.business || {});
+    // The website lives with the drafts it produced, not on the business row.
+    if (data.setup?.site?.url && !business.website) business.website = data.setup.site.url;
+    setValues(business);
     setCreds(data.creds || {});
+    setMode(data.setup?.mode || null);
+    setSite(data.setup?.site || null);
     const loaded = toTours(data.tours || []);
     setToursState(loaded.length > 0 ? loaded : [emptyTour()]);
     return data;
@@ -305,11 +438,27 @@ export default function Wizard({ token, session }: { token: string; session: Ses
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [index, loading, storageKey]);
 
+  // One "open" per screen visit, which is also where its time on screen starts.
+  useEffect(() => {
+    if (loading || parked || opened.current?.id === step.id) return;
+    opened.current = { id: step.id, at: Date.now() };
+    track({ stage: 1, screen: step.id, event: "open" });
+  }, [loading, parked, step.id, track]);
+
+  function msOnScreen() {
+    return opened.current ? Date.now() - opened.current.at : undefined;
+  }
+
   function move(to: number) {
     setValidationError("");
     const next = Math.min(Math.max(to, 0), STEPS.length - 1);
     setIndex(next);
     setReached((r) => Math.max(r, next));
+  }
+
+  function changeMode(next: SetupMode) {
+    setMode(next);
+    if (next !== mode) track({ stage: 1, screen: step.id, event: "mode", detail: next });
   }
 
   async function goNext() {
@@ -341,6 +490,7 @@ export default function Wizard({ token, session }: { token: string; session: Ses
     } catch {
       return; // Stay put so nothing is lost. The banner explains why.
     }
+    track({ stage: 1, screen: step.id, event: "done", ms: msOnScreen() });
     move(index + 1);
   }
 
@@ -362,6 +512,7 @@ export default function Wizard({ token, session }: { token: string; session: Ses
     try {
       await save();
       setParked(await callWizard<{ email: string; admin_url: string; admin_email_sent: boolean }>("finish-later", token));
+      track({ stage: 1, screen: step.id, event: "skip", detail: "finish later", ms: msOnScreen() });
     } catch (caught) {
       setError((caught as Error).message);
     } finally {
@@ -399,11 +550,18 @@ export default function Wizard({ token, session }: { token: string; session: Ses
     markLive: (next) => {
       setReadiness(next);
       setValues((current) => ({ ...current, subscription_status: "ACTIVE" }));
+      track({ stage: 1, screen: step.id, event: "finish", ms: msOnScreen() });
       move(FINISH_INDEX);
     },
     readiness,
+    mode,
+    setMode: changeMode,
+    site,
+    setSite,
+    track,
   };
 
+  const talking = mode === "talk" && Boolean(step.fields?.length) && !live;
   const percent = Math.round((index / FINISH_INDEX) * 100);
   const minutesLeft = Math.max(1, Math.round((REVIEW_INDEX - index) * 1.5));
   const showPreview = index > 0 && index < REVIEW_INDEX;
@@ -445,6 +603,7 @@ export default function Wizard({ token, session }: { token: string; session: Ses
         }`}
       >
         <nav aria-label="Setup progress" className="hidden lg:block">
+          <p className="mb-3 px-2.5 text-xs font-medium text-muted">Stage 1 of 4 · Take a paid booking</p>
           <ol className="sticky top-24 space-y-1">
             {CHAPTERS.map((chapter) => {
               const first = STEPS.findIndex((s) => s.chapter === chapter);
@@ -530,6 +689,25 @@ export default function Wizard({ token, session }: { token: string; session: Ses
                 {step.title}
               </h1>
               {step.intro && <p className="mt-2 max-w-xl text-[15px] text-muted">{step.intro}</p>}
+
+              {!live && (
+                <ScreenHead
+                  step={step}
+                  mode={mode || "type"}
+                  onMode={changeMode}
+                  onExplain={() => track({ stage: 1, screen: step.id, event: "explain" })}
+                />
+              )}
+
+              {talking && (
+                <TalkLine
+                  token={token}
+                  step={step}
+                  values={talkValues(step, values, tours)}
+                  currency={values.currency || "ZAR"}
+                  onFill={fill}
+                />
+              )}
 
               <div className="mt-7">
                 <Screen {...context} />

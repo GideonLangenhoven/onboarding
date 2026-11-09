@@ -4,7 +4,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { callWizard } from "../../lib/api";
 import { countSlots, duration, money, type Readiness, type StepContext } from "../../lib/onboarding";
 import { describeTier, readTiers } from "./Refunds";
-import { readFaqs } from "./Faqs";
 
 function Row({
   label,
@@ -31,7 +30,7 @@ function Row({
   );
 }
 
-export function Review({ token, values, tours, creds, businessName, bookingSiteUrl, goTo, markLive }: StepContext) {
+export function Review({ token, values, tours, businessName, bookingSiteUrl, goTo, markLive }: StepContext) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -40,8 +39,6 @@ export function Review({ token, values, tours, creds, businessName, bookingSiteU
   const everyTourMeets = named.length > 0 && named.every((t) => t.meeting_point.trim());
   const meetingSet = Boolean(values.meeting_point || values.meeting_point_address || values.directions) || everyTourMeets;
   const departures = named.reduce((sum, t) => sum + (t.slot_count || 0) + countSlots(t.ranges), 0);
-  const faqs = readFaqs(values.faq_json).filter((f) => f.question.trim() && f.answer.trim());
-  const hasLogo = /^(https?:|data:)/.test(values.logo_url || "");
 
   async function goLive() {
     setBusy(true);
@@ -68,19 +65,6 @@ export function Review({ token, values, tours, creds, businessName, bookingSiteU
             </>
           }
           onEdit={() => goTo("business")}
-        />
-        <Row
-          label="Brand"
-          value={
-            <span className="flex items-center gap-2">
-              {[values.color_main, values.color_secondary, values.color_cta].filter(Boolean).map((c, i) => (
-                <span key={i} className="h-4 w-4 rounded-full ring-1 ring-line" style={{ background: c }} />
-              ))}
-              <span className="truncate">{values.hero_title || businessName}</span>
-            </span>
-          }
-          warn={hasLogo ? undefined : "No logo yet. Your first letter is used instead."}
-          onEdit={() => goTo("look")}
         />
         <Row
           label="Meeting point"
@@ -119,17 +103,6 @@ export function Review({ token, values, tours, creds, businessName, bookingSiteU
                 : undefined
           }
           onEdit={() => goTo("tours")}
-        />
-        <Row
-          label="AI assistant"
-          value={`${faqs.length} answered question${faqs.length === 1 ? "" : "s"}`}
-          onEdit={() => goTo("assistant")}
-        />
-        <Row
-          label="WhatsApp"
-          value={creds.wa_status === "connected" ? "Connected" : <span className="text-muted">Not connected</span>}
-          warn={creds.wa_status === "connected" ? undefined : "Guests can't message you on WhatsApp yet. Connect it now, or your BookingTours contact helps you later."}
-          onEdit={() => goTo("whatsapp")}
         />
       </ul>
 
@@ -186,7 +159,23 @@ function Todo({ done, title, children }: { done: boolean; title: string; childre
   );
 }
 
-export function Finish({ token, bookingSiteUrl, adminUrl, businessName, values, creds, readiness }: StepContext) {
+function Stage({ n, title, when, children }: { n: number; title: string; when: string; children: ReactNode }) {
+  return (
+    <li className="flex gap-3 rounded-xl border border-line bg-bg/60 p-3.5">
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-mint text-xs font-semibold text-accent-dark">
+        {n}
+      </span>
+      <div className="min-w-0">
+        <p className="text-sm font-semibold">
+          {title} <span className="font-normal text-muted">· {when}</span>
+        </p>
+        <p className="hint mt-0.5 text-[13px]">{children}</p>
+      </div>
+    </li>
+  );
+}
+
+export function Finish({ token, bookingSiteUrl, adminUrl, businessName, values, creds, readiness, site }: StepContext) {
   const [booking, setBooking] = useState<TestBooking | null>(null);
   const [copied, setCopied] = useState(false);
   const done = useRef(false);
@@ -307,10 +296,28 @@ export function Finish({ token, bookingSiteUrl, adminUrl, businessName, values, 
         </ol>
       </div>
 
+      <div>
+        <p className="field mb-3">What comes next</p>
+        <ol className="space-y-2">
+          <Stage n={2} title="Look professional" when="this week">
+            {site
+              ? "We've drafted your logo, colours and headline from your website. Check them in your dashboard under Setup, about ten minutes."
+              : "Add your logo, colours and photos in your dashboard under Setup, about ten minutes."}
+          </Stage>
+          <Stage n={3} title="Run the day" when="before your first trip">
+            What guests bring, waivers, guides and reminders. Your dashboard reminds you when a trip with guests is a
+            week away.
+          </Stage>
+          <Stage n={4} title="Grow" when="once bookings come in">
+            Reviews, marketing, vouchers and promo codes.
+          </Stage>
+        </ol>
+      </div>
+
       <p className="rounded-lg bg-bg px-4 py-3 text-sm text-muted">
         {waConnected
           ? "WhatsApp is connected. Your assistant answers guests there too."
-          : "WhatsApp isn't connected yet. Your BookingTours contact will connect it with you. There is nothing else to do today."}
+          : "Connecting WhatsApp is a short session of its own. Your BookingTours contact will set it up with you and tell you what to have ready. There is nothing else to do today."}
       </p>
     </div>
   );

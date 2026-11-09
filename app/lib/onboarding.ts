@@ -114,6 +114,74 @@ export function duration(minutes: string | number) {
   return [h ? `${h}h` : "", rest ? `${rest}m` : ""].filter(Boolean).join(" ");
 }
 
+/** Talk it through, or fill in the forms. Chosen on the first screen, switchable any time. */
+export type SetupMode = "talk" | "type";
+
+/** What draft-site found on their website, for the "we read your website" line. */
+export type SiteSummary = { url: string; logos: number; photos: number; headline: boolean };
+
+/** A field the assistant may fill. Mirrors AssistField in the edge function's _shared/setup-assist.ts. */
+export type AssistField = {
+  key: string;
+  label: string;
+  kind: "text" | "long" | "number" | "money" | "choice" | "list" | "tiers";
+  hint?: string;
+  options?: string[];
+  /** Ask for a tap before using what the assistant filled in. Money always does. */
+  confirm?: boolean;
+};
+
+export type FillValue = string | number | string[] | RefundTier[];
+
+/** One setup_events row, minus what the server adds. */
+export type TrackEvent = {
+  stage: 1;
+  screen: string;
+  event: "open" | "done" | "skip" | "explain" | "ask" | "mode" | "finish";
+  detail?: string;
+  ms?: number;
+};
+
+const DAY_INDEX: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+
+/**
+ * The assistant's "tour.*" fills applied to the tour being talked about: always
+ * the last one, so "Add another tour" then talking fills the new card. Dates open
+ * from today for the months they asked for, so the departures show up on
+ * Continue like a typed schedule.
+ */
+export function applyTourFills(tours: TourDraft[], fills: Record<string, FillValue>): TourDraft[] {
+  const list = tours.length ? [...tours] : [emptyTour()];
+  const index = list.length - 1;
+  const tour = { ...list[index], ranges: list[index].ranges.map((r) => ({ ...r })) };
+  const text = (v: FillValue | undefined) => (v === undefined ? undefined : String(v));
+  if (fills["tour.name"] !== undefined) tour.name = text(fills["tour.name"])!;
+  if (fills["tour.price"] !== undefined) tour.base_price_per_person = text(fills["tour.price"])!;
+  if (fills["tour.duration_minutes"] !== undefined) tour.duration_minutes = text(fills["tour.duration_minutes"])!;
+  if (fills["tour.capacity"] !== undefined) tour.default_capacity = text(fills["tour.capacity"])!;
+  if (fills["tour.description"] !== undefined) tour.description = text(fills["tour.description"])!;
+
+  const times = fills["tour.times"];
+  const days = fills["tour.days"];
+  const months = Number(fills["tour.months"]);
+  if (Array.isArray(times) || Array.isArray(days) || months > 0) {
+    if (!tour.ranges.length) tour.ranges = [emptyRange()];
+    const range = tour.ranges[0];
+    if (Array.isArray(times) && times.length) range.times = times.map(String);
+    if (Array.isArray(days) && days.length) {
+      const mapped = days.map((d) => DAY_INDEX[String(d)]).filter((d) => d !== undefined);
+      if (mapped.length) range.days_of_week = [...new Set(mapped)].sort();
+    }
+    if (months > 0) {
+      const end = new Date(`${range.start_date || today()}T00:00:00Z`);
+      end.setUTCMonth(end.getUTCMonth() + Math.min(Math.round(months), 24));
+      range.end_date = end.toISOString().slice(0, 10);
+    }
+  }
+  list[index] = tour;
+  return list;
+}
+
 /** Everything a step screen is given by the wizard. */
 export type StepContext = {
   token: string;
@@ -132,6 +200,13 @@ export type StepContext = {
   /** Called by the review screen once go-live has switched the tenant on. */
   markLive: (readiness: Readiness) => void;
   readiness: Readiness | null;
+  mode: SetupMode | null;
+  setMode: (mode: SetupMode) => void;
+  /** What we found on their website, once draft-site has read it. */
+  site: SiteSummary | null;
+  setSite: (site: SiteSummary | null) => void;
+  /** Fire-and-forget setup tracking. */
+  track: (event: TrackEvent) => void;
 };
 
 export function emptyRange(): ScheduleRange {

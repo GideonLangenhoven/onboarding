@@ -6,6 +6,7 @@ import { callWizard } from "../../lib/api";
 import {
   CURRENCY_OPTIONS,
   TIMEZONE_OPTIONS,
+  type SiteSummary,
   type StepContext,
 } from "../../lib/onboarding";
 
@@ -63,14 +64,32 @@ type Candidate = {
   place_id: string;
   name: string;
   address: string;
+  website?: string;
   maps_uri?: string;
 };
 
-export function Location({ token, values, set }: StepContext) {
+function hostOf(url: string) {
+  return url.replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
+}
+
+/** What the website read found, in plain words. */
+function siteLine(site: SiteSummary) {
+  const found = [
+    site.logos ? `${site.logos} logo option${site.logos === 1 ? "" : "s"}` : "",
+    site.photos ? `${site.photos} photo${site.photos === 1 ? "" : "s"}` : "",
+    site.headline ? "a headline in your own words" : "",
+  ].filter(Boolean);
+  if (!found.length) return `We read ${hostOf(site.url)}, but there wasn't much we could use. You'll add your logo and photos in stage 2.`;
+  const list = found.length > 1 ? `${found.slice(0, -1).join(", ")} and ${found[found.length - 1]}` : found[0];
+  return `We read ${hostOf(site.url)} and found ${list}. You'll check them in stage 2. Nothing goes on your booking site until you say so.`;
+}
+
+export function Find({ token, values, set, site, setSite }: StepContext) {
   const [query, setQuery] = useState(values.business_name || "");
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [searching, setSearching] = useState(false);
   const [message, setMessage] = useState("");
+  const [reading, setReading] = useState<"idle" | "reading" | "failed">("idle");
   const linked = Boolean(values.google_place_id);
 
   async function search() {
@@ -91,21 +110,41 @@ export function Location({ token, values, set }: StepContext) {
     }
   }
 
+  async function readWebsite(url: string) {
+    if (!url.trim()) return;
+    setReading("reading");
+    try {
+      const data = await callWizard<{ site: SiteSummary | null }>("draft-site", token, { url: url.trim() });
+      setSite(data.site);
+      setReading("idle");
+    } catch {
+      setReading("failed");
+    }
+  }
+
   function choose(candidate: Candidate) {
+    // Google's address ends in the country; South African operators are the default.
+    const southAfrica = /south africa$/i.test(candidate.address.trim());
+    const website = !values.website?.trim() && candidate.website ? candidate.website : "";
     set({
+      ...(values.business_name?.trim() ? {} : { business_name: candidate.name }),
       business_address: candidate.address,
       google_place_id: candidate.place_id,
       social_google_reviews: candidate.maps_uri || "",
+      ...(southAfrica && !values.timezone ? { timezone: "Africa/Johannesburg" } : {}),
+      ...(southAfrica && !values.currency ? { currency: "ZAR" } : {}),
+      ...(website ? { website } : {}),
     });
     setCandidates([]);
     setMessage("");
+    if (website) void readWebsite(website);
   }
 
   return (
     <div className="space-y-6">
       <div>
         <label className="field" htmlFor="places-query">
-          Find your business on Google
+          Your business name and town
         </label>
         <div className="flex gap-2">
           <input
@@ -119,7 +158,8 @@ export function Location({ token, values, set }: StepContext) {
                 void search();
               }
             }}
-            placeholder="Business name and town"
+            placeholder="Sunset Kayaks, Simon's Town"
+            autoFocus
           />
           <button type="button" className="btn-ghost shrink-0" onClick={() => void search()} disabled={searching}>
             {searching ? "Searching" : "Search"}
@@ -138,7 +178,8 @@ export function Location({ token, values, set }: StepContext) {
                 className="w-full rounded-xl border border-line bg-white p-3.5 text-left transition hover:border-accent hover:bg-mint/30 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-accent/20"
               >
                 <span className="block text-sm font-semibold">{candidate.name}</span>
-                <span className="hint text-[13px]">{candidate.address}</span>
+                <span className="hint block text-[13px]">{candidate.address}</span>
+                {candidate.website && <span className="mt-0.5 block text-[13px] text-accent">{hostOf(candidate.website)}</span>}
               </button>
             </li>
           ))}
@@ -159,6 +200,53 @@ export function Location({ token, values, set }: StepContext) {
         onChange={(e) => set({ business_address: e.target.value })}
         autoComplete="street-address"
       />
+
+      <div>
+        <label className="field" htmlFor="website">
+          Your website
+        </label>
+        <div className="flex gap-2">
+          <input
+            id="website"
+            className="input flex-1"
+            type="url"
+            inputMode="url"
+            autoComplete="url"
+            placeholder="yourbusiness.co.za"
+            aria-describedby="website-hint"
+            value={values.website || ""}
+            onChange={(e) => set({ website: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void readWebsite(values.website || "");
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="btn-ghost shrink-0"
+            onClick={() => void readWebsite(values.website || "")}
+            disabled={reading === "reading" || !values.website?.trim()}
+          >
+            {reading === "reading" ? "Reading" : site ? "Read again" : "Read it"}
+          </button>
+        </div>
+        <p id="website-hint" className="hint mt-1.5" aria-live="polite">
+          {reading === "reading" ? (
+            <span className="inline-flex items-center gap-2 text-accent-dark">
+              <span className="h-3 w-3 animate-spin rounded-full border-2 border-accent border-t-transparent" />
+              Reading your website. Carry on, this happens in the background.
+            </span>
+          ) : reading === "failed" ? (
+            "We couldn't read that website. No problem, you'll add your logo and photos yourself in stage 2."
+          ) : site ? (
+            siteLine(site)
+          ) : (
+            "Optional. We read it to draft your logo, colours, photos and headline, so stage 2 is mostly checking."
+          )}
+        </p>
+      </div>
 
       <details className="group rounded-xl border border-line" open={!values.timezone}>
         <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm">

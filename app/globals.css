@@ -50,8 +50,9 @@ body {
     @apply rounded-xl border border-line bg-bg/60 p-4;
   }
 
+  /* Small pills, like the rest of BookingTours. */
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-[10px] px-5 py-2.5 text-[15px] font-semibold
+    @apply inline-flex items-center justify-center gap-2 rounded-full px-5 py-2 text-[15px] font-semibold
       transition duration-150 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50
       focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-accent/25;
   }
@@ -65,7 +66,7 @@ body {
   }
 
   .btn-small {
-    @apply inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-white px-3 py-1.5 text-sm text-ink
+    @apply inline-flex items-center gap-1.5 rounded-full border border-line-strong bg-white px-3 py-1.5 text-sm text-ink
       transition hover:bg-bg focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-accent/20;
   }
 
