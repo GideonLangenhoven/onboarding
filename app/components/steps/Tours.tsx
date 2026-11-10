@@ -194,7 +194,7 @@ export function Tours({ tours, setTours, values }: StepContext) {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="max-w-[560px] space-y-4">
       {list.map((tour, index) => {
         const slots = countSlots(tour.ranges);
         const missingEnd = tour.ranges.some((r) => !r.end_date);
@@ -202,30 +202,33 @@ export function Tours({ tours, setTours, values }: StepContext) {
           <section
             key={tour.id || index}
             aria-label={tour.name || `Tour ${index + 1}`}
-            className="space-y-5 rounded-2xl border border-line p-4 sm:p-5"
+            className="space-y-4 rounded-[14px] border border-line bg-white p-4"
           >
-            <div className="flex items-center gap-3">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-mint text-xs font-semibold text-accent-dark">
-                {index + 1}
-              </span>
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-display text-[15px] font-bold">Tour {index + 1}</h2>
+              {list.length > 1 && (
+                <button
+                  type="button"
+                  className="shrink-0 text-sm text-muted underline-offset-4 hover:text-danger hover:underline"
+                  onClick={() => setTours(list.filter((_, i) => i !== index))}
+                >
+                  Remove<span className="sr-only"> tour {index + 1}</span>
+                </button>
+              )}
+            </div>
+
+            <div>
+              <label className="field" htmlFor={`tour-${index}-name`}>
+                Tour name
+              </label>
               <input
                 id={`tour-${index}-name`}
-                aria-label="Tour name"
-                className="input text-[15px] font-semibold"
-                placeholder="Tour name, e.g. Sunrise Penguin Paddle"
+                className="input"
+                placeholder="Sunrise penguin paddle"
                 value={tour.name}
                 onChange={(e) => updateTour(index, { name: e.target.value })}
                 required
               />
-              {list.length > 1 && (
-                <button
-                  type="button"
-                  className="shrink-0 text-sm text-muted hover:text-danger"
-                  onClick={() => setTours(list.filter((_, i) => i !== index))}
-                >
-                  Remove
-                </button>
-              )}
             </div>
 
             <div className="grid gap-4 sm:grid-cols-[1fr_1fr]">
@@ -249,7 +252,7 @@ export function Tours({ tours, setTours, values }: StepContext) {
               </div>
               <div>
                 <label className="field" htmlFor={`tour-${index}-capacity`}>
-                  Seats per departure
+                  Seats per trip
                 </label>
                 <input
                   id={`tour-${index}-capacity`}
@@ -294,40 +297,8 @@ export function Tours({ tours, setTours, values }: StepContext) {
               </div>
             </fieldset>
 
-            <div>
-              <label className="field" htmlFor={`tour-${index}-description`}>
-                Describe it <span className="font-normal text-muted">(optional)</span>
-              </label>
-              <textarea
-                id={`tour-${index}-description`}
-                rows={2}
-                className="input"
-                placeholder="What makes it special, who it suits, what's included."
-                value={tour.description}
-                onChange={(e) => updateTour(index, { description: e.target.value })}
-              />
-            </div>
-
-            <div>
-              <label className="field" htmlFor={`tour-${index}-meeting-point`}>
-                Meeting point <span className="font-normal text-muted">(optional)</span>
-              </label>
-              <input
-                id={`tour-${index}-meeting-point`}
-                className="input"
-                maxLength={200}
-                aria-describedby={`tour-${index}-meeting-point-hint`}
-                placeholder={values.meeting_point || "Lower Cableway Station, Tafelberg Road"}
-                value={tour.meeting_point}
-                onChange={(e) => updateTour(index, { meeting_point: e.target.value })}
-              />
-              <p className="hint mt-1.5" id={`tour-${index}-meeting-point-hint`}>
-                Only if this tour starts somewhere else. Blank uses your main meeting point.
-              </p>
-            </div>
-
             <div className="space-y-3">
-              <p className="field mb-0">When do you run it?</p>
+              <p className="field mb-0">When does it run?</p>
               {tour.ranges.map((range, rangeIndex) => (
                 <RangeEditor
                   key={rangeIndex}
@@ -352,6 +323,40 @@ export function Tours({ tours, setTours, values }: StepContext) {
               </button>
             </div>
 
+            <div>
+              <label className="field" htmlFor={`tour-${index}-meeting-point`}>
+                Where do guests meet for this tour? Be specific
+              </label>
+              <input
+                id={`tour-${index}-meeting-point`}
+                className="input"
+                maxLength={200}
+                aria-describedby={`tour-${index}-meeting-point-hint`}
+                placeholder="Simon's Town jetty, Wharf Road, at the blue container by the slipway"
+                value={tour.meeting_point}
+                onChange={(e) => updateTour(index, { meeting_point: e.target.value })}
+              />
+              <p className="hint mt-1.5" id={`tour-${index}-meeting-point-hint`}>
+                {values.meeting_point && !tour.meeting_point.trim()
+                  ? `Blank uses your main meeting point: ${values.meeting_point}.`
+                  : "Up to 200 characters. It goes in the confirmation and the reminder for this tour."}
+              </p>
+            </div>
+
+            <div>
+              <label className="field" htmlFor={`tour-${index}-description`}>
+                Describe it <span className="font-normal text-muted">(optional)</span>
+              </label>
+              <textarea
+                id={`tour-${index}-description`}
+                rows={2}
+                className="input"
+                placeholder="What makes it special, who it suits, what's included."
+                value={tour.description}
+                onChange={(e) => updateTour(index, { description: e.target.value })}
+              />
+            </div>
+
             <p
               className={`rounded-lg px-3.5 py-2.5 text-sm ${
                 slots > 0 ? "bg-mint/60 text-accent-dark" : "bg-bg text-muted"
@@ -371,9 +376,10 @@ export function Tours({ tours, setTours, values }: StepContext) {
         );
       })}
 
-      <button type="button" className="btn-ghost w-full border-dashed" onClick={() => setTours([...list, emptyTour()])}>
-        + Add another tour
+      <button type="button" className="btn-ghost" onClick={() => setTours([...list, emptyTour()])}>
+        Add another tour
       </button>
+      <p className="hint">You can also add tours later, in Settings under Tours &amp; Activities.</p>
     </div>
   );
 }

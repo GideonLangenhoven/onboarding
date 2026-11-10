@@ -62,7 +62,7 @@ export type TourDraft = {
   duration_minutes: string;
   default_capacity: string;
   description: string;
-  /** Blank means the business meeting point. */
+  /** Where guests meet for this tour. Blank falls back to a business-wide point, if one was saved. */
   meeting_point: string;
   ranges: ScheduleRange[];
   slot_count?: number;
@@ -182,6 +182,15 @@ export function applyTourFills(tours: TourDraft[], fills: Record<string, FillVal
   return list;
 }
 
+/** What check-test-booking returns. It does not say which tour was booked. */
+export type TestBooking = {
+  id: string;
+  ref_code: string;
+  customer_name: string;
+  total_amount: number;
+  status: string;
+};
+
 /** Everything a step screen is given by the wizard. */
 export type StepContext = {
   token: string;
@@ -197,9 +206,12 @@ export type StepContext = {
   businessName: string;
   goNext: () => void;
   goTo: (stepId: string) => void;
-  /** Called by the review screen once go-live has switched the tenant on. */
-  markLive: (readiness: Readiness) => void;
   readiness: Readiness | null;
+  /** The first paid booking after the site opened, once check-test-booking finds it. */
+  firstBooking: TestBooking | null;
+  setFirstBooking: (booking: TestBooking) => void;
+  /** Called once save-credentials has accepted the Yoco key. */
+  markYocoConnected: () => void;
   mode: SetupMode | null;
   setMode: (mode: SetupMode) => void;
   /** What we found on their website, once draft-site has read it. */

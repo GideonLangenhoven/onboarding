@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { TextArea } from "../Field";
 import type { RefundTier, StepContext } from "../../lib/onboarding";
 
 const PRESETS: { name: string; detail: string; tiers: RefundTier[] }[] = [
   {
     name: "Flexible",
-    detail: "Full refund up to 24 hours before",
+    detail: "Full refund up to 24 hours before the trip",
     tiers: [
       { hours_before: 24, refund_percent: 100 },
       { hours_before: 0, refund_percent: 0 },
@@ -15,7 +15,7 @@ const PRESETS: { name: string; detail: string; tiers: RefundTier[] }[] = [
   },
   {
     name: "Standard",
-    detail: "Full refund 48h before, half refund 24h before",
+    detail: "Full refund up to 48 hours before, half up to 24 hours before",
     tiers: [
       { hours_before: 48, refund_percent: 100 },
       { hours_before: 24, refund_percent: 50 },
@@ -24,7 +24,7 @@ const PRESETS: { name: string; detail: string; tiers: RefundTier[] }[] = [
   },
   {
     name: "Strict",
-    detail: "Half refund up to 7 days before",
+    detail: "Half refund up to 7 days before, nothing after that",
     tiers: [
       { hours_before: 168, refund_percent: 50 },
       { hours_before: 0, refund_percent: 0 },
@@ -56,9 +56,12 @@ export function describeTier(tier: RefundTier) {
 export function Refunds({ values, set }: StepContext) {
   const tiers = readTiers(values.refund_policy_tiers);
   const current = JSON.stringify(tiers);
+  const [custom, setCustom] = useState(false);
+  // Tiers that match no preset are their own, whether typed here or saved earlier.
+  const own = custom || !PRESETS.some((preset) => JSON.stringify(preset.tiers) === current);
 
-  // Nobody should land on go-live with no policy just because they agreed with
-  // the defaults and pressed Continue, so write them in the moment they are shown.
+  // Nobody should reach the last check with no policy just because they agreed with
+  // the default and pressed Continue, so write it in the moment it is shown.
   useEffect(() => {
     if (!values.refund_policy_tiers) set({ refund_policy_tiers: JSON.stringify(DEFAULT_TIERS) });
   }, [values.refund_policy_tiers, set]);
@@ -73,91 +76,110 @@ export function Refunds({ values, set }: StepContext) {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Policy presets">
-        {PRESETS.map((preset) => {
-          const on = JSON.stringify(preset.tiers) === current;
-          return (
+    <div className="max-w-[560px] space-y-9">
+      <section className="space-y-3" aria-labelledby="guest-cancels">
+        <h2 id="guest-cancels" className="font-display text-lg font-bold">
+          When a guest cancels
+        </h2>
+        <p className="hint">
+          A guest who cancels can take a voucher for the full amount, or a refund. Choose how much of a refund they
+          get, depending on how early they cancel. Guests see this before they pay. Refunds wait on your Refunds
+          page until you send them.
+        </p>
+
+        <div className="space-y-2" role="radiogroup" aria-labelledby="guest-cancels">
+          {PRESETS.map((preset) => (
             <button
               key={preset.name}
               type="button"
               role="radio"
-              aria-checked={on}
-              onClick={() => write(preset.tiers)}
-              className={`rounded-xl border p-3.5 text-left transition ${
-                on ? "border-accent bg-mint/40 ring-1 ring-accent" : "border-line hover:border-line-strong"
-              }`}
+              aria-checked={!own && JSON.stringify(preset.tiers) === current}
+              onClick={() => {
+                setCustom(false);
+                write(preset.tiers);
+              }}
+              className="opt"
             >
-              <span className="block text-sm font-semibold">{preset.name}</span>
-              <span className="hint text-[13px]">{preset.detail}</span>
+              <span className="block text-[15px] font-semibold">{preset.name}</span>
+              <span className="hint">{preset.detail}</span>
             </button>
-          );
-        })}
-      </div>
-
-      <details className="group rounded-xl border border-line">
-        <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm">
-          <span className="min-w-0">
-            <span className="font-medium">Fine-tune</span>
-            <span className="hint ml-2">{tiers.map(describeTier).join(" · ")}</span>
-          </span>
-          <span className="ml-3 text-muted transition group-open:rotate-180" aria-hidden="true">⌄</span>
-        </summary>
-        <div className="space-y-3 border-t border-line p-4">
-          {tiers.map((tier, index) => (
-            <div key={index} className="flex flex-wrap items-center gap-2 text-sm">
-              <label htmlFor={`hours-${index}`}>Cancels</label>
-              <input
-                id={`hours-${index}`}
-                className="input w-20 py-1.5"
-                type="number"
-                inputMode="numeric"
-                min={0}
-                value={tier.hours_before}
-                onChange={(e) => update(index, { hours_before: Number(e.target.value) })}
-              />
-              <span className="text-muted">hours or more before, gets</span>
-              <input
-                id={`percent-${index}`}
-                aria-label="Percent refunded"
-                className="input w-20 py-1.5"
-                type="number"
-                inputMode="numeric"
-                min={0}
-                max={100}
-                value={tier.refund_percent}
-                onChange={(e) => update(index, { refund_percent: Number(e.target.value) })}
-              />
-              <span className="text-muted">% back</span>
-              {tiers.length > 1 && (
-                <button
-                  type="button"
-                  className="ml-auto text-sm text-muted underline-offset-4 hover:text-danger hover:underline"
-                  onClick={() => write(tiers.filter((_, i) => i !== index))}
-                >
-                  Remove
-                </button>
-              )}
-            </div>
           ))}
-          <button
-            type="button"
-            className="btn-small"
-            onClick={() => write([...tiers, { hours_before: 12, refund_percent: 25 }])}
-          >
-            + Add a step
+          <button type="button" role="radio" aria-checked={own} onClick={() => setCustom(true)} className="opt">
+            <span className="block text-[15px] font-semibold">Set my own</span>
+            <span className="hint">Choose your own notice periods and percentages</span>
           </button>
         </div>
-      </details>
 
-      <TextArea
-        id="refund_policy_text"
-        label="Anything else guests should know"
-        hint="Optional. Shown with the policy at checkout, for example how weather cancellations work."
-        rows={3}
-        value={values.refund_policy_text || ""}
-        onChange={(e) => set({ refund_policy_text: e.target.value })}
-      />
+        {own && (
+          <div className="fade-in space-y-3 pt-1">
+            {tiers.map((tier, index) => (
+              <div key={index} className="flex flex-wrap items-center gap-2 text-sm">
+                <label htmlFor={`hours-${index}`}>Cancels</label>
+                <input
+                  id={`hours-${index}`}
+                  className="input w-20 py-1.5"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  value={tier.hours_before}
+                  onChange={(e) => update(index, { hours_before: Number(e.target.value) })}
+                />
+                <span className="text-muted">hours or more before, gets</span>
+                <input
+                  id={`percent-${index}`}
+                  aria-label="Percent refunded"
+                  className="input w-20 py-1.5"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={100}
+                  value={tier.refund_percent}
+                  onChange={(e) => update(index, { refund_percent: Number(e.target.value) })}
+                />
+                <span className="text-muted">% back</span>
+                {tiers.length > 1 && (
+                  <button
+                    type="button"
+                    className="ml-auto text-sm text-muted underline-offset-4 hover:text-danger hover:underline"
+                    onClick={() => write(tiers.filter((_, i) => i !== index))}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            ))}
+            <button
+              type="button"
+              className="btn-small"
+              onClick={() => write([...tiers, { hours_before: 12, refund_percent: 25 }])}
+            >
+              + Add a step
+            </button>
+          </div>
+        )}
+
+        <div className="pt-2">
+          <TextArea
+            id="refund_policy_text"
+            label="Anything else guests should know"
+            hint="Optional. Shown with your policy."
+            rows={2}
+            value={values.refund_policy_text || ""}
+            onChange={(e) => set({ refund_policy_text: e.target.value })}
+          />
+        </div>
+      </section>
+
+      <section className="space-y-3" aria-labelledby="you-cancel">
+        <h2 id="you-cancel" className="font-display text-lg font-bold">
+          When you cancel, for weather or anything else
+        </h2>
+        <p className="hint">
+          Your policy above does not apply. Guests are owed the full amount they paid. Each time you cancel a trip
+          you decide what to offer: a refund, a voucher, a new date, or any mix. You can also choose to sort it out
+          with your guests yourself. There is nothing to set up now.
+        </p>
+      </section>
     </div>
   );
 }

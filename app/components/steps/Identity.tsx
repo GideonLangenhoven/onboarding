@@ -12,10 +12,10 @@ import {
 
 export function Business({ values, set }: StepContext) {
   return (
-    <div className="space-y-5">
+    <div className="max-w-[520px] space-y-5">
       <TextField
         id="business_name"
-        label="Business name"
+        label="Business name, as guests see it"
         value={values.business_name || ""}
         onChange={(e) => set({ business_name: e.target.value })}
         autoComplete="organization"
@@ -39,8 +39,7 @@ export function Business({ values, set }: StepContext) {
         />
         <TextField
           id="operator_email"
-          label="Bookings email"
-          hint="Every new booking lands here."
+          label="Send new bookings to"
           type="email"
           autoComplete="email"
           value={values.operator_email || ""}
@@ -79,9 +78,9 @@ function siteLine(site: SiteSummary) {
     site.photos ? `${site.photos} photo${site.photos === 1 ? "" : "s"}` : "",
     site.headline ? "a headline in your own words" : "",
   ].filter(Boolean);
-  if (!found.length) return `We read ${hostOf(site.url)}, but there wasn't much we could use. You'll add your logo and photos in stage 2.`;
+  if (!found.length) return `We read ${hostOf(site.url)}, but there wasn't much we could use. You can add your logo and photos later in Settings.`;
   const list = found.length > 1 ? `${found.slice(0, -1).join(", ")} and ${found[found.length - 1]}` : found[0];
-  return `We read ${hostOf(site.url)} and found ${list}. You'll check them in stage 2. Nothing goes on your booking site until you say so.`;
+  return `We read ${hostOf(site.url)} and found ${list}. You check them later, and nothing goes on your site until you say so.`;
 }
 
 export function Find({ token, values, set, site, setSite }: StepContext) {
@@ -141,7 +140,7 @@ export function Find({ token, values, set, site, setSite }: StepContext) {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="max-w-[520px] space-y-6">
       <div>
         <label className="field" htmlFor="places-query">
           Your business name and town
@@ -239,11 +238,11 @@ export function Find({ token, values, set, site, setSite }: StepContext) {
               Reading your website. Carry on, this happens in the background.
             </span>
           ) : reading === "failed" ? (
-            "We couldn't read that website. No problem, you'll add your logo and photos yourself in stage 2."
+            "We couldn't read that website. You can add your logo and photos later in Settings."
           ) : site ? (
             siteLine(site)
           ) : (
-            "Optional. We read it to draft your logo, colours, photos and headline, so stage 2 is mostly checking."
+            "Optional. We read it for your logo, colours, photos and headline. You check them later."
           )}
         </p>
       </div>

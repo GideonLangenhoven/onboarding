@@ -14,26 +14,26 @@ import {
   type SetupMode,
   type SiteSummary,
   type StepContext,
+  type TestBooking,
   type TourDraft,
   type TrackEvent,
   type Values,
 } from "../lib/onboarding";
 import {
-  CHAPTERS,
   FINISH_INDEX,
   REVIEW_INDEX,
   SECTION_KEYS,
   STEPS,
+  STEP_COUNT,
   stepIndexForSection,
   type Section,
   type Step,
 } from "../lib/steps";
 import { Business, Find } from "./steps/Identity";
-import { Meeting } from "./steps/Operations";
-import { Refunds } from "./steps/Refunds";
+import { Refunds, describeTier, readTiers } from "./steps/Refunds";
 import { Tours } from "./steps/Tours";
 import { Welcome } from "./steps/Welcome";
-import { Finish, Review } from "./steps/GoLive";
+import { Finish, Review, WaitCard } from "./steps/GoLive";
 import Preview from "./Preview";
 import TalkLine from "./TalkLine";
 import Mark from "./Mark";
@@ -43,15 +43,24 @@ const SCREENS: Record<string, ComponentType<StepContext>> = {
   welcome: Welcome,
   find: Find,
   business: Business,
-  meeting: Meeting,
-  refunds: Refunds,
   tours: Tours,
+  refunds: Refunds,
   review: Review,
   finish: Finish,
 };
 
-/** Screens that bring their own primary button instead of Continue. */
-const OWN_BUTTON = new Set(["welcome", "review", "finish"]);
+/** Screens with no Continue: Welcome has Start, and First payment is the last one. */
+const OWN_BUTTON = new Set(["welcome", "finish"]);
+
+/** The line under the preview on the pine half. */
+const CAPTIONS: Record<string, string> = {
+  welcome: "Your booking site. It fills in as you answer.",
+  find: "Your booking site. It fills in as you answer.",
+  business: "Your business name, as guests see it.",
+  tours: "Your tours, as guests see them.",
+  refunds: "Guests see your policy before they pay.",
+  review: "Guests can book here as soon as you open it.",
+};
 
 /** Held as JSON strings in `values` so every answer is one flat string map. */
 const JSON_KEYS = new Set(["refund_policy_tiers"]);
@@ -151,7 +160,7 @@ function talkValues(step: Step, values: Values, tours: TourDraft[]) {
 
 function Check() {
   return (
-    <svg viewBox="0 0 16 16" className="h-3 w-3" aria-hidden="true">
+    <svg viewBox="0 0 16 16" className="h-3 w-3 shrink-0" aria-hidden="true">
       <path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
@@ -174,7 +183,7 @@ function ScreenHead({
   if (!step.explain && !talkable) return null;
 
   return (
-    <div className="mt-4">
+    <div className="max-w-[560px]">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {step.explain ? (
           <button
@@ -231,7 +240,6 @@ export default function Wizard({ token, session }: { token: string; session: Ses
   const [tours, setToursState] = useState<TourDraft[]>([]);
   const [creds, setCreds] = useState<Credentials>({});
   const [index, setIndex] = useState(0);
-  const [reached, setReached] = useState(0);
   const [readiness, setReadiness] = useState<Readiness | null>(null);
   const [mode, setMode] = useState<SetupMode | null>(null);
   const [site, setSite] = useState<SiteSummary | null>(null);
@@ -242,9 +250,10 @@ export default function Wizard({ token, session }: { token: string; session: Ses
   const [note, setNote] = useState("");
   const [parked, setParked] = useState<{ email: string; admin_url: string; admin_email_sent: boolean } | null>(null);
   const [parking, setParking] = useState(false);
-  // Which way the next step slides in, and whether going live just happened.
+  // Which way the next step slides in.
   const [dir, setDir] = useState<"forward" | "back">("forward");
-  const [celebrate, setCelebrate] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const [firstBooking, setFirstBooking] = useState<TestBooking | null>(null);
 
   const dirty = useRef(false);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -252,8 +261,9 @@ export default function Wizard({ token, session }: { token: string; session: Ses
   const opened = useRef<{ id: string; at: number } | null>(null);
 
   const step = STEPS[index];
-  // v3: setup stages renumbered the steps, so positions saved by the old wizard are meaningless.
-  const storageKey = `bookingtours-wizard-v3-step-${token}`;
+  // v4: the meeting point step went and tours moved before cancellations, so positions
+  // saved by an older wizard are meaningless. Those resume from the server's wizard_step.
+  const storageKey = `bookingtours-wizard-v4-step-${token}`;
   // Once go-live has run the server refuses save-step, so nothing before it is editable.
   const live = values.subscription_status === "ACTIVE";
 
@@ -342,7 +352,6 @@ export default function Wizard({ token, session }: { token: string; session: Ses
           resume = Math.min(resume, REVIEW_INDEX);
         }
         setIndex(resume);
-        setReached(resume);
       })
       .catch((caught) => {
         if (!cancelled) setError((caught as Error).message);
@@ -481,7 +490,6 @@ export default function Wizard({ token, session }: { token: string; session: Ses
     const next = Math.min(Math.max(to, 0), STEPS.length - 1);
     setDir(next < index ? "back" : "forward");
     setIndex(next);
-    setReached((r) => Math.max(r, next));
   }
 
   function changeMode(next: SetupMode) {
@@ -520,6 +528,23 @@ export default function Wizard({ token, session }: { token: string; session: Ses
     }
     track({ stage: 1, screen: step.id, event: "done", ms: msOnScreen() });
     move(index + 1);
+  }
+
+  /** Open your site: the existing go-live action, then on to First payment. */
+  async function openSite() {
+    setOpening(true);
+    setError("");
+    try {
+      const data = await callWizard<{ readiness: Readiness }>("go-live", token);
+      setReadiness(data.readiness || {});
+      setValues((current) => ({ ...current, subscription_status: "ACTIVE" }));
+      track({ stage: 1, screen: step.id, event: "finish", ms: msOnScreen() });
+      move(FINISH_INDEX);
+    } catch (caught) {
+      setError((caught as Error).message);
+    } finally {
+      setOpening(false);
+    }
   }
 
   async function goTo(stepId: string) {
@@ -575,14 +600,10 @@ export default function Wizard({ token, session }: { token: string; session: Ses
     businessName,
     goNext: () => void goNext(),
     goTo: (id) => void goTo(id),
-    markLive: (next) => {
-      setReadiness(next);
-      setValues((current) => ({ ...current, subscription_status: "ACTIVE" }));
-      track({ stage: 1, screen: step.id, event: "finish", ms: msOnScreen() });
-      setCelebrate(true);
-      move(FINISH_INDEX);
-    },
     readiness,
+    firstBooking,
+    setFirstBooking,
+    markYocoConnected: () => setCreds((current) => ({ ...current, yoco_configured: true })),
     mode,
     setMode: changeMode,
     site,
@@ -591,97 +612,49 @@ export default function Wizard({ token, session }: { token: string; session: Ses
   };
 
   const talking = mode === "talk" && Boolean(step.fields?.length) && !live;
-  const percent = Math.round((index / FINISH_INDEX) * 100);
-  const minutesLeft = Math.max(1, Math.round((REVIEW_INDEX - index) * 1.5));
-  const showPreview = index > 0 && index < REVIEW_INDEX;
   const canGoBack = index > 0 && !live;
   const canFinishLater = index > 0 && index <= REVIEW_INDEX && !live;
   const status =
     saveState === "saving" ? "Saving" : note || (saveState === "saved" ? "All changes saved" : "");
+  const firstName = (values.name || session.client_name || "").trim().split(/\s+/)[0];
+  const title = step.id === "welcome" && firstName ? `Hi ${firstName}. ${step.title}` : step.title;
+  const hasTour = tours.some((tour) => tour.name.trim());
+  const savingTours = saveState === "saving" && step.section === "tours";
+  const policy =
+    step.id === "refunds" || step.id === "review"
+      ? readTiers(values.refund_policy_tiers).map(describeTier).join(". ")
+      : undefined;
 
   return (
-    <div className="min-h-dvh">
-      {celebrate && <Confetti />}
-      <header className="sticky top-0 z-20 border-b border-line bg-bg/85 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-7xl items-center gap-3 px-4 sm:px-6">
-          <Mark />
-          <span className="hidden text-sm font-semibold sm:inline">Booking·Tours</span>
-          <span className="hidden text-line-strong sm:inline" aria-hidden="true">/</span>
-          <span className="truncate text-sm text-muted">Setting up {businessName}</span>
-          <span
-            className={`ml-auto flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
-              status ? "bg-mint text-accent-dark" : "text-muted"
-            }`}
-            aria-live="polite"
-          >
-            {saveState === "saving" ? (
-              <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />
-            ) : status ? (
-              <Check />
-            ) : null}
-            {status || "Saves automatically"}
-          </span>
-        </div>
-        <div className="h-0.5 bg-line lg:hidden" role="presentation">
-          <div className="h-full bg-accent transition-all duration-500" style={{ width: `${percent}%` }} />
-        </div>
+    <div className="flex min-h-dvh flex-col bg-white">
+      {firstBooking && <Confetti />}
+      <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2.5 border-b border-line bg-white px-4 text-sm sm:px-8 lg:px-14">
+        <Mark />
+        <strong className="font-display text-[15px]">BookingTours</strong>
+        <span className="hidden min-w-0 truncate text-muted sm:inline">Setting up {businessName}</span>
+        <span
+          className={`ml-auto flex min-w-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
+            status ? "bg-mint text-accent-dark" : "hidden text-muted sm:flex"
+          }`}
+          aria-live="polite"
+        >
+          {saveState === "saving" ? (
+            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-accent" />
+          ) : status ? (
+            <Check />
+          ) : null}
+          <span className="truncate">{status || "Saves automatically"}</span>
+        </span>
       </header>
 
-      <div
-        className={`mx-auto grid max-w-7xl gap-8 px-4 py-6 sm:px-6 lg:py-10 ${
-          showPreview ? "lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[220px_minmax(0,1fr)_340px]" : "lg:grid-cols-[220px_minmax(0,1fr)]"
-        }`}
-      >
-        <nav aria-label="Setup progress" className="hidden lg:block">
-          <p className="mb-3 px-2.5 text-xs font-medium text-muted">Stage 1 of 4 · Take a paid booking</p>
-          <ol className="sticky top-24 space-y-1">
-            {CHAPTERS.map((chapter) => {
-              const first = STEPS.findIndex((s) => s.chapter === chapter);
-              const last = STEPS.findLastIndex((s) => s.chapter === chapter);
-              const current = index >= first && index <= last;
-              const done = index > last || (live && first < REVIEW_INDEX);
-              const reachable = !live && first <= reached && !current && first < FINISH_INDEX;
-              return (
-                <li key={chapter}>
-                  <button
-                    type="button"
-                    disabled={!reachable}
-                    onClick={() => void goTo(STEPS[first].id)}
-                    aria-current={current ? "step" : undefined}
-                    className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm transition ${
-                      current ? "bg-white font-semibold text-ink shadow-sm ring-1 ring-line" : done ? "text-ink" : "text-muted"
-                    } ${reachable ? "hover:bg-white" : "cursor-default"}`}
-                  >
-                    <span
-                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] ${
-                        done
-                          ? "pop bg-accent text-white"
-                          : current
-                            ? "border-2 border-accent bg-white"
-                            : "border border-line-strong bg-white"
-                      }`}
-                    >
-                      {done && <Check />}
-                    </span>
-                    {chapter}
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-          {index < REVIEW_INDEX && (
-            <p className="mt-6 px-2.5 text-xs text-muted">About {minutesLeft} min to go</p>
-          )}
-        </nav>
-
-        <main className="min-w-0">
+      <div className="grid flex-1 min-[900px]:grid-cols-2">
+        <main className="flex min-w-0 flex-col justify-center px-4 py-8 sm:px-8 sm:py-10 lg:px-14 lg:py-14">
           {parked ? (
-            <div className="card fade-in">
-              <p className="eyebrow">Saved for later</p>
-              <h1 className="mt-2 font-display text-[1.75rem] font-semibold leading-tight tracking-tight sm:text-[2.1rem]">
+            <div className="fade-in space-y-6">
+              <h1 className="max-w-[16ch] font-display text-[clamp(30px,3.6vw,44px)] font-bold leading-[1.06] tracking-[-0.025em]">
                 Finish in your dashboard
               </h1>
-              <p className="mt-3 max-w-xl text-[15px] text-muted">
+              <p className="max-w-[46ch] text-[17px] leading-relaxed">
                 Everything you&apos;ve entered is saved.{" "}
                 {parked.admin_email_sent
                   ? `We've emailed ${parked.email} a link to set your dashboard password. It works for 48 hours.`
@@ -689,7 +662,7 @@ export default function Wizard({ token, session }: { token: string; session: Ses
                 Your dashboard shows what&apos;s left and a Go live button for when you&apos;re ready.
               </p>
               {parked.admin_url && (
-                <a href={parked.admin_url} target="_blank" rel="noreferrer" className="btn-primary mt-6 inline-flex">
+                <a href={parked.admin_url} target="_blank" rel="noreferrer" className="btn-primary self-start">
                   Open my dashboard
                 </a>
               )}
@@ -699,39 +672,56 @@ export default function Wizard({ token, session }: { token: string; session: Ses
             key={step.id}
             id="wizard-step"
             data-dir={dir}
-            className="step-in"
+            className="step-in flex flex-col gap-6"
             noValidate
             onSubmit={(event) => {
               event.preventDefault();
-              if (!OWN_BUTTON.has(step.id)) void goNext();
+              if (step.id === "review") void openSite();
+              else if (!OWN_BUTTON.has(step.id)) void goNext();
             }}
           >
-            <div className="card">
-              <p className="eyebrow">
-                {step.chapter}
-                <span className="ml-2 font-normal normal-case tracking-normal text-muted lg:hidden">
-                  · Step {index + 1} of {STEPS.length}
-                </span>
-              </p>
-              <h1
-                ref={heading}
-                tabIndex={-1}
-                className="mt-2 font-display text-[1.75rem] font-semibold leading-tight tracking-tight outline-none sm:text-[2.1rem]"
-              >
-                {step.title}
-              </h1>
-              {step.intro && <p className="mt-2 max-w-xl text-[15px] text-muted">{step.intro}</p>}
+            {step.label && (
+              <div className="max-w-[520px] space-y-2 text-sm text-muted">
+                <p>
+                  <b className="font-semibold text-ink">{step.label}</b> · step {index} of {STEP_COUNT}
+                </p>
+                <div
+                  className="h-1.5 overflow-hidden rounded-full bg-mint"
+                  role="progressbar"
+                  aria-label="Setup progress"
+                  aria-valuemin={0}
+                  aria-valuemax={STEP_COUNT}
+                  aria-valuenow={index}
+                  aria-valuetext={`${step.label}, step ${index} of ${STEP_COUNT}`}
+                >
+                  <div
+                    className="h-full rounded-full bg-accent transition-[width] duration-500 motion-reduce:transition-none"
+                    style={{ width: `${(index / STEP_COUNT) * 100}%` }}
+                  />
+                </div>
+              </div>
+            )}
 
-              {!live && (
-                <ScreenHead
-                  step={step}
-                  mode={mode || "type"}
-                  onMode={changeMode}
-                  onExplain={() => track({ stage: 1, screen: step.id, event: "explain" })}
-                />
-              )}
+            <h1
+              ref={heading}
+              tabIndex={-1}
+              className="max-w-[16ch] font-display text-[clamp(30px,3.6vw,44px)] font-bold leading-[1.06] tracking-[-0.025em] outline-none"
+            >
+              {title}
+            </h1>
+            {step.intro && <p className="max-w-[46ch] text-[17px] leading-relaxed">{step.intro}</p>}
 
-              {talking && (
+            {!live && (
+              <ScreenHead
+                step={step}
+                mode={mode || "type"}
+                onMode={changeMode}
+                onExplain={() => track({ stage: 1, screen: step.id, event: "explain" })}
+              />
+            )}
+
+            {talking && (
+              <div className="max-w-[560px]">
                 <TalkLine
                   token={token}
                   step={step}
@@ -739,40 +729,49 @@ export default function Wizard({ token, session }: { token: string; session: Ses
                   currency={values.currency || "ZAR"}
                   onFill={fill}
                 />
-              )}
-
-              <div className="mt-7">
-                <Screen {...context} />
               </div>
+            )}
 
-              {validationError && (
-                <p className="mt-6 rounded-lg border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger" role="alert">
-                  {validationError}
-                </p>
-              )}
+            <Screen {...context} />
 
-              {error && (
-                <p className="mt-6 rounded-lg border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger" role="alert">
-                  {error} Nothing is lost, try again in a moment.
-                </p>
-              )}
-            </div>
+            {validationError && (
+              <p className="max-w-[560px] rounded-lg border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger" role="alert">
+                {validationError}
+              </p>
+            )}
+
+            {error && (
+              <p className="max-w-[560px] rounded-lg border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger" role="alert">
+                {error} Nothing is lost, try again in a moment.
+              </p>
+            )}
 
             {(canGoBack || !OWN_BUTTON.has(step.id)) && (
-              <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex items-center gap-3 border-t border-line bg-bg/90 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 sm:pt-2">
+              <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
                 {canGoBack && (
                   <button type="button" className="btn-ghost" onClick={() => move(index - 1)}>
                     Back
                   </button>
                 )}
-                {canFinishLater && (
-                  <button type="button" className="btn-ghost" disabled={parking} onClick={() => void finishLater()}>
-                    {parking ? "Saving" : "Finish later in my dashboard"}
+                {step.id === "review" ? (
+                  <button type="submit" className="btn-primary" disabled={opening || !hasTour}>
+                    {opening ? "Opening your site" : "Open my booking site"}
                   </button>
+                ) : (
+                  !OWN_BUTTON.has(step.id) && (
+                    <button type="submit" className="btn-primary" disabled={savingTours}>
+                      {savingTours ? "Saving tours" : "Continue"}
+                    </button>
+                  )
                 )}
-                {!OWN_BUTTON.has(step.id) && (
-                  <button type="submit" className="btn-primary ml-auto min-w-[9rem]" disabled={saveState === "saving" && step.section === "tours"}>
-                    {saveState === "saving" && step.section === "tours" ? "Saving tours" : "Continue"}
+                {canFinishLater && (
+                  <button
+                    type="button"
+                    className="rounded-full px-2 py-1.5 text-sm text-muted underline underline-offset-4 hover:text-ink focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-accent/25 disabled:opacity-50"
+                    disabled={parking}
+                    onClick={() => void finishLater()}
+                  >
+                    {parking ? "Saving" : "Finish later in my dashboard"}
                   </button>
                 )}
               </div>
@@ -781,13 +780,30 @@ export default function Wizard({ token, session }: { token: string; session: Ses
           )}
         </main>
 
-        {showPreview && (
-          <aside className="hidden xl:block">
-            <div className="sticky top-24">
-              <Preview values={values} tours={tours} bookingSiteUrl={bookingSiteUrl} businessName={businessName} />
+        <aside className="min-w-0 bg-pine">
+          <div className="sticky top-14 flex items-center justify-center px-4 py-8 sm:p-10 min-[900px]:min-h-[calc(100dvh-3.5rem)] lg:p-14">
+            <div className="w-full min-w-0 max-w-[560px]">
+              {step.id === "finish" && !parked ? (
+                <WaitCard
+                  booking={firstBooking}
+                  yocoDone={Boolean(creds.yoco_configured || readiness?.yoco || firstBooking)}
+                  values={values}
+                  tours={tours}
+                  adminUrl={context.adminUrl}
+                />
+              ) : (
+                <Preview
+                  values={values}
+                  tours={tours}
+                  bookingSiteUrl={bookingSiteUrl}
+                  businessName={businessName}
+                  caption={CAPTIONS[step.id]}
+                  policy={policy}
+                />
+              )}
             </div>
-          </aside>
-        )}
+          </div>
+        </aside>
       </div>
     </div>
   );

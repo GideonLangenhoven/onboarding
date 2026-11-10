@@ -1,6 +1,6 @@
 "use client";
 
-import { duration, money, type TourDraft, type Values } from "../lib/onboarding";
+import { money, type TourDraft, type Values } from "../lib/onboarding";
 
 export const DEFAULT_COLOURS = {
   color_main: "#125e40",
@@ -8,95 +8,114 @@ export const DEFAULT_COLOURS = {
   color_cta: "#125e40",
 };
 
-/** A miniature of the guest-facing booking site, built from the answers so far. */
+/** A miniature of the guest-facing booking site in a browser frame, built from the answers so far. */
 export default function Preview({
   values,
   tours,
   bookingSiteUrl,
   businessName,
+  caption,
+  policy,
 }: {
   values: Values;
   tours: TourDraft[];
   bookingSiteUrl: string;
   businessName: string;
+  /** The line under the frame. It sits on the dark pine half. */
+  caption: string;
+  /** The cancellation policy in words, on the screens where it is the subject. */
+  policy?: string;
 }) {
   const main = values.color_main || DEFAULT_COLOURS.color_main;
   const cta = values.color_cta || DEFAULT_COLOURS.color_cta;
-  const secondary = values.color_secondary || DEFAULT_COLOURS.color_secondary;
   const named = tours.filter((t) => t.name.trim()).slice(0, 3);
-  const host = bookingSiteUrl.replace(/^https?:\/\//, "") || "your-site.booking.bookingtours.co.za";
+  const host = bookingSiteUrl.replace(/^https?:\/\//, "") || "your booking site";
+  const photo = /^https?:/.test(values.hero_image || "") ? values.hero_image : "";
+  const sub = values.hero_subtitle || values.business_tagline || values.business_address || "";
 
   return (
     <figure aria-label="Live preview of your booking site" className="select-none">
-      <div className="overflow-hidden rounded-2xl border border-line bg-white shadow-[0_24px_48px_-24px_rgba(19,21,18,0.25)]">
-        <div className="flex items-center gap-2 border-b border-line bg-bg px-3 py-2">
-          <span className="flex gap-1" aria-hidden="true">
-            <i className="h-2.5 w-2.5 rounded-full bg-ink/10" />
-            <i className="h-2.5 w-2.5 rounded-full bg-ink/10" />
-            <i className="h-2.5 w-2.5 rounded-full bg-ink/10" />
-          </span>
-          <span className="truncate rounded-md bg-white px-2 py-0.5 font-mono text-[11px] text-muted">
-            {host}
-          </span>
+      <div className="overflow-hidden rounded-[14px] bg-white">
+        <p className="truncate bg-bg px-3 py-2 text-xs text-muted">{host}</p>
+
+        <div
+          className="relative flex h-44 flex-col justify-between bg-cover bg-center p-4 sm:h-56 sm:p-5"
+          style={{ backgroundColor: main, backgroundImage: photo ? `url("${photo}")` : undefined }}
+        >
+          {photo && <span className="absolute inset-0 bg-[rgba(8,22,16,0.34)]" aria-hidden="true" />}
+          <div className="relative flex items-center gap-2">
+            {/^(https?:|data:)/.test(values.logo_url || "") ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={values.logo_url} alt="" className="h-6 w-6 rounded bg-white/90 object-contain p-0.5" />
+            ) : (
+              <span
+                className="flex h-6 w-6 items-center justify-center rounded bg-white/20 text-xs font-bold text-white"
+                aria-hidden="true"
+              >
+                {businessName.trim().charAt(0).toUpperCase() || "B"}
+              </span>
+            )}
+            <span className="truncate text-[13px] font-semibold text-white">{businessName}</span>
+          </div>
+          <div className="relative text-white">
+            <p className="font-display text-[26px] font-bold leading-[1.05] tracking-tight sm:text-[30px]">
+              {values.hero_title || businessName}
+            </p>
+            {sub && <p className="mt-1 line-clamp-2 text-[13px] text-white/90">{sub}</p>}
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 px-4 py-3" style={{ background: main }}>
-          {/^(https?:|data:)/.test(values.logo_url || "") ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={values.logo_url} alt="" className="h-7 w-7 rounded bg-white/90 object-contain p-0.5" />
-          ) : (
-            <span
-              className="flex h-7 w-7 items-center justify-center rounded bg-white/20 text-xs font-bold text-white"
-              aria-hidden="true"
-            >
-              {businessName.trim().charAt(0).toUpperCase() || "B"}
-            </span>
-          )}
-          <span className="truncate text-sm font-semibold text-white">{businessName}</span>
-        </div>
-
-        <div className="px-5 py-6" style={{ background: `${main}0d` }}>
-          {values.hero_eyebrow && (
-            <p className="text-[10px] font-semibold uppercase tracking-[0.16em]" style={{ color: secondary }}>
-              {values.hero_eyebrow}
+        <div className="space-y-2 p-3.5">
+          {values.google_place_id && (
+            <p className="rounded-xl bg-mint/50 px-3.5 py-2.5 text-[13px] text-ink">
+              <span className="block text-xs text-muted">Google reviews</span>
+              Your rating and reviews show here.
             </p>
           )}
-          <p className="mt-1 font-display text-xl font-semibold leading-tight text-ink">
-            {values.hero_title || businessName}
-          </p>
-          <p className="mt-1.5 line-clamp-2 text-xs text-muted">
-            {values.hero_subtitle || values.business_tagline || "Your one-line pitch goes here."}
-          </p>
-          <span
-            className="mt-4 inline-block rounded-md px-3 py-1.5 text-xs font-semibold text-white"
-            style={{ background: cta }}
-          >
-            Book now
-          </span>
-        </div>
-
-        <div className="space-y-2 px-4 pb-4 pt-3">
-          {(named.length ? named : [null, null]).map((tour, i) => (
-            <div key={i} className="flex items-center justify-between gap-3 rounded-lg border border-line p-2.5">
-              <div className="min-w-0">
-                <p className={`truncate text-xs font-semibold ${tour ? "text-ink" : "text-ink/25"}`}>
-                  {tour?.name || "Your tour"}
-                </p>
-                <p className="text-[11px] text-muted">
-                  {tour ? duration(tour.duration_minutes) || " " : "Duration"}
-                </p>
-              </div>
-              <span className="shrink-0 text-xs font-semibold" style={{ color: tour ? main : undefined }}>
-                {tour ? money(values.currency, tour.base_price_per_person) || "Price" : "Price"}
-              </span>
-            </div>
-          ))}
-          {values.meeting_point && (
-            <p className="truncate pt-1 text-[11px] text-muted">Meet at {values.meeting_point}</p>
+          {named.length ? (
+            named.map((tour, i) => {
+              const meet = tour.meeting_point.trim() || values.meeting_point || "";
+              return (
+                <div key={tour.id || i} className="rounded-xl border border-line px-3.5 py-2.5">
+                  <p className="truncate text-sm font-semibold text-ink">{tour.name}</p>
+                  <p className="line-clamp-2 text-[13px] text-muted">
+                    {[
+                      money(values.currency, tour.base_price_per_person) &&
+                        `${money(values.currency, tour.base_price_per_person)} per person`,
+                      meet && `meets at ${meet}`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || "Price"}
+                  </p>
+                </div>
+              );
+            })
+          ) : (
+            <>
+              <p className="flex justify-between rounded-xl border-[1.5px] border-dashed border-line-strong px-3.5 py-3 text-[13px] text-muted">
+                <span>Your tours</span>
+                <span>Price</span>
+              </p>
+              <p className="flex justify-between rounded-xl border-[1.5px] border-dashed border-line-strong px-3.5 py-3 text-[13px] text-muted">
+                <span>Dates and times</span>
+                <span>Book now</span>
+              </p>
+            </>
+          )}
+          {policy && (
+            <p className="rounded-xl bg-mint/50 px-3.5 py-2.5 text-[13px] text-ink">
+              <span className="block text-xs text-muted">Cancellation policy</span>
+              {policy}. Or take a voucher for the full amount.
+            </p>
+          )}
+          {named.length > 0 && (
+            <span className="block rounded-full py-2 text-center text-sm font-semibold text-white" style={{ background: cta }}>
+              Book now
+            </span>
           )}
         </div>
       </div>
-      <figcaption className="mt-3 text-center text-xs text-muted">Live preview. Updates as you type.</figcaption>
+      <figcaption className="mt-3 text-center text-[13px] text-white/75">{caption}</figcaption>
     </figure>
   );
 }

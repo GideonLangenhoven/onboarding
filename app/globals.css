@@ -11,6 +11,7 @@
   --surface: 255 255 255;
   --accent: 18 94 64; /* #125e40 */
   --accent-dark: 14 74 51; /* #0e4a33 */
+  --pine: 12 58 40; /* #0c3a28, the preview half */
   --mint: 216 238 226; /* #d8eee2 */
   --warm: 217 130 47; /* #d9822f */
   --danger: 178 58 38; /* #b23a26 */
@@ -72,6 +73,13 @@ body {
 
   .chip {
     @apply btn-small aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:text-white;
+  }
+
+  /* One choice in a stacked list, such as a cancellation policy. */
+  .opt {
+    @apply w-full rounded-xl border border-line-strong bg-white px-4 py-3 text-left transition
+      hover:border-ink/30 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-accent/20
+      aria-checked:border-accent aria-checked:bg-mint/40 aria-checked:shadow-[inset_0_0_0_1px_rgb(var(--accent))];
   }
 
   .eyebrow {

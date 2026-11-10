@@ -10,6 +10,7 @@ module.exports = {
         surface: "rgb(var(--surface) / <alpha-value>)",
         accent: "rgb(var(--accent) / <alpha-value>)",
         "accent-dark": "rgb(var(--accent-dark) / <alpha-value>)",
+        pine: "rgb(var(--pine) / <alpha-value>)",
         mint: "rgb(var(--mint) / <alpha-value>)",
         warm: "rgb(var(--warm) / <alpha-value>)",
         danger: "rgb(var(--danger) / <alpha-value>)",

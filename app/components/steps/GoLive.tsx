@@ -2,187 +2,213 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { callWizard } from "../../lib/api";
-import Confetti from "../Confetti";
-import { countSlots, duration, money, type Readiness, type StepContext } from "../../lib/onboarding";
+import { countSlots, duration, money, type StepContext, type TestBooking, type TourDraft, type Values } from "../../lib/onboarding";
 import { describeTier, readTiers } from "./Refunds";
 
 function Row({
   label,
-  value,
+  children,
   warn,
   onEdit,
 }: {
   label: string;
-  value: ReactNode;
+  children: ReactNode;
   warn?: string;
   onEdit: () => void;
 }) {
   return (
-    <li className="flex items-start gap-4 py-3.5">
-      <div className="min-w-0 flex-1">
-        <p className="text-xs font-medium uppercase tracking-wider text-muted">{label}</p>
-        <div className="mt-0.5 text-sm">{value}</div>
+    <li className="grid gap-x-3 gap-y-0.5 px-4 py-3 text-[14.5px] [overflow-wrap:anywhere] sm:grid-cols-[130px_minmax(0,1fr)_auto]">
+      <span className="text-muted">{label}</span>
+      <div className="min-w-0">
+        {children}
         {warn && <p className="mt-1 text-[13px] text-warm">{warn}</p>}
       </div>
-      <button type="button" className="shrink-0 text-sm font-medium text-accent hover:underline" onClick={onEdit}>
-        Edit
+      <button
+        type="button"
+        className="justify-self-start text-sm font-medium text-accent underline-offset-4 hover:underline sm:justify-self-end"
+        onClick={onEdit}
+      >
+        Edit<span className="sr-only"> {label.toLowerCase()}</span>
       </button>
     </li>
   );
 }
 
-export function Review({ token, values, tours, businessName, bookingSiteUrl, goTo, markLive }: StepContext) {
+/** Open your site: everything they answered, read back before the booking site goes public. */
+export function Review({ values, tours, businessName, goTo }: StepContext) {
+  const named = tours.filter((t) => t.name.trim());
+
+  return (
+    <div className="max-w-[560px] space-y-4">
+      <ul className="divide-y divide-line rounded-[14px] border border-line">
+        <Row label="Business" onEdit={() => goTo("business")}>
+          {businessName}
+        </Row>
+        <Row label="Bookings go to" onEdit={() => goTo("business")}>
+          {values.operator_email || "Not set yet"}
+        </Row>
+        {named.length === 0 && (
+          <Row label="Tours" warn="Add a tour so guests have something to book." onEdit={() => goTo("tours")}>
+            None yet
+          </Row>
+        )}
+        {named.map((tour, i) => {
+          const meet = tour.meeting_point.trim() || values.meeting_point || "";
+          const departures = (tour.slot_count || 0) + countSlots(tour.ranges);
+          return (
+            <Row
+              key={tour.id || i}
+              label={`Tour ${i + 1}`}
+              warn={
+                departures === 0
+                  ? "No departures on the calendar, so this tour can't be booked yet."
+                  : meet
+                    ? undefined
+                    : "Guests won't know where to go. Add where they meet."
+              }
+              onEdit={() => goTo("tours")}
+            >
+              {[tour.name, `${money(values.currency, tour.base_price_per_person)} per person`, duration(tour.duration_minutes)]
+                .filter(Boolean)
+                .join(" · ")}
+              <br />
+              Meets at {meet || "not set yet"}
+            </Row>
+          );
+        })}
+        <Row label="If a guest cancels" onEdit={() => goTo("refunds")}>
+          {readTiers(values.refund_policy_tiers).map(describeTier).join(" · ")}
+        </Row>
+      </ul>
+      <p className="hint">You can change any of this later in Settings.</p>
+    </div>
+  );
+}
+
+function Mark({ state }: { state: "done" | "next" | "later" }) {
+  return (
+    <span
+      className={`mt-0.5 flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full ${
+        state === "done" ? "pop bg-accent text-white" : state === "next" ? "border-2 border-accent" : "border-2 border-line-strong"
+      }`}
+      aria-hidden="true"
+    >
+      {state === "done" && (
+        <svg viewBox="0 0 16 16" className="h-3 w-3">
+          <path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      )}
+    </span>
+  );
+}
+
+function RunStep({ state, title, children }: { state: "done" | "next" | "later"; title: string; children: ReactNode }) {
+  return (
+    <li
+      aria-current={state === "next" ? "step" : undefined}
+      className={`flex gap-3.5 rounded-[14px] border px-4 py-4 ${
+        state === "next" ? "border-accent bg-mint/40" : "border-line"
+      } ${state === "later" ? "text-muted" : ""}`}
+    >
+      <Mark state={state} />
+      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <h2 className="font-display text-base font-bold leading-snug">
+          {title}
+          <span className="sr-only">{state === "done" ? ", done" : state === "next" ? ", do this now" : ", after that"}</span>
+        </h2>
+        {children}
+      </div>
+    </li>
+  );
+}
+
+const FALLBACK = "You can also add it later in your dashboard under Settings, Integration Credentials.";
+
+/** The key goes straight to save-credentials. It is never logged, stored or shown back. */
+function ConnectYoco({ token, onConnected }: { token: string; onConnected: () => void }) {
+  const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const named = tours.filter((t) => t.name.trim());
-  // Guests know where to go once there is a main meeting point, or every tour has its own.
-  const everyTourMeets = named.length > 0 && named.every((t) => t.meeting_point.trim());
-  const meetingSet = Boolean(values.meeting_point || values.meeting_point_address || values.directions) || everyTourMeets;
-  const departures = named.reduce((sum, t) => sum + (t.slot_count || 0) + countSlots(t.ranges), 0);
-
-  async function goLive() {
+  async function connect() {
+    const secret = key.trim();
+    if (!secret || busy) return;
     setBusy(true);
     setError("");
     try {
-      const data = await callWizard<{ readiness: Readiness }>("go-live", token);
-      markLive(data.readiness || {});
+      await callWizard("save-credentials", token, { yoco_secret_key: secret });
+      setKey("");
+      onConnected();
     } catch (caught) {
-      setError((caught as Error).message);
+      // Whatever the server says, the key itself never goes back on screen.
+      setError(((caught as Error).message || "That didn't work.").split(secret).join("your key"));
+    } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="space-y-6">
-      <ul className="divide-y divide-line rounded-xl border border-line px-4">
-        <Row
-          label="Business"
-          value={
-            <>
-              <strong>{businessName}</strong>
-              {values.business_address ? ` · ${values.business_address}` : ""}
-              <span className="block text-muted">Bookings go to {values.operator_email || "not set"}</span>
-            </>
-          }
-          onEdit={() => goTo("business")}
+    <>
+      <p className="hint mt-0.5">Paste your Yoco Live secret key. Payments then go straight into your Yoco account.</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <input
+          className="input h-[38px] min-w-0 flex-[1_1_140px] py-0"
+          aria-label="Yoco secret key"
+          placeholder="Paste your Yoco secret key"
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              void connect();
+            }
+          }}
         />
-        <Row
-          label="Meeting point"
-          value={values.meeting_point || values.meeting_point_address || (everyTourMeets ? "Set on each tour" : <span className="text-muted">Not set</span>)}
-          warn={meetingSet ? undefined : "Guests won't know where to go. Worth adding."}
-          onEdit={() => goTo("meeting")}
-        />
-        <Row
-          label="Cancellations"
-          value={readTiers(values.refund_policy_tiers).map(describeTier).join(" · ")}
-          onEdit={() => goTo("refunds")}
-        />
-        <Row
-          label="Tours"
-          value={
-            named.length ? (
-              <ul className="space-y-0.5">
-                {named.map((t, i) => (
-                  <li key={t.id || i}>
-                    {t.name}{" "}
-                    <span className="text-muted">
-                      · {money(values.currency, t.base_price_per_person)} · {duration(t.duration_minutes)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <span className="text-muted">None yet</span>
-            )
-          }
-          warn={
-            !named.length
-              ? "Add a tour so guests have something to book."
-              : departures === 0
-                ? "No departures on the calendar, so nothing can be booked yet."
-                : undefined
-          }
-          onEdit={() => goTo("tours")}
-        />
-      </ul>
-
-      <div className="rounded-xl bg-accent p-5 text-white">
-        <p className="text-sm text-white/75">Your booking site will be live at</p>
-        <p className="mt-0.5 break-all font-mono text-[15px]">{bookingSiteUrl || "your BookingTours address"}</p>
-        <button
-          type="button"
-          className="btn mt-4 w-full bg-white text-accent-dark hover:bg-mint sm:w-auto"
-          onClick={() => void goLive()}
-          disabled={busy || !named.length}
-        >
-          {busy ? "Switching everything on" : "Go live"}
+        <button type="button" className="btn-primary" disabled={busy || !key.trim()} onClick={() => void connect()}>
+          {busy ? "Connecting" : "Connect"}
         </button>
-        {!named.length && <p className="mt-2 text-sm text-white/80">Add at least one tour first.</p>}
       </div>
-
       {error && (
-        <p className="rounded-lg border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger" role="alert">
-          {error}
+        <p className="mt-3 rounded-lg border border-danger/20 bg-danger/5 px-3.5 py-2.5 text-sm text-danger" role="alert">
+          {error} {FALLBACK}
         </p>
       )}
-    </div>
+      <details className="mt-3 text-sm">
+        <summary className="cursor-pointer font-medium text-accent underline-offset-4 hover:underline">
+          Where do I find my Yoco key?
+        </summary>
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-ink">
+          <li>Sign in to your Yoco account.</li>
+          <li>Open Sell online, then Payment gateway.</li>
+          <li>Copy the Live secret key. It starts with sk_live_.</li>
+        </ol>
+        <p className="hint mt-2">No Yoco account yet? Sign up with Yoco first. Your setup link keeps your place.</p>
+      </details>
+    </>
   );
 }
 
-type TestBooking = {
-  id: string;
-  ref_code: string;
-  customer_name: string;
-  total_amount: number;
-  status: string;
-};
-
-function Todo({ done, title, children }: { done: boolean; title: string; children?: ReactNode }) {
-  return (
-    <li className="flex gap-3">
-      <span
-        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs ${
-          done ? "pop bg-accent text-white" : "border-2 border-line-strong bg-white"
-        }`}
-        aria-hidden="true"
-      >
-        {done ? "✓" : ""}
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className={`font-medium ${done ? "text-muted line-through decoration-line-strong" : ""}`}>
-          {title}
-          <span className="sr-only">{done ? ", done" : ", to do"}</span>
-        </p>
-        {children && <div className="hint mt-0.5">{children}</div>}
-      </div>
-    </li>
-  );
-}
-
-function Stage({ n, title, when, children }: { n: number; title: string; when: string; children: ReactNode }) {
-  return (
-    <li className="flex gap-3 rounded-xl border border-line bg-bg/60 p-3.5">
-      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-mint text-xs font-semibold text-accent-dark">
-        {n}
-      </span>
-      <div className="min-w-0">
-        <p className="text-sm font-semibold">
-          {title} <span className="font-normal text-muted">· {when}</span>
-        </p>
-        <p className="hint mt-0.5 text-[13px]">{children}</p>
-      </div>
-    </li>
-  );
-}
-
-export function Finish({ token, bookingSiteUrl, adminUrl, businessName, values, creds, readiness, site }: StepContext) {
-  const [booking, setBooking] = useState<TestBooking | null>(null);
+/** First payment: the site is open, connect Yoco, then book yourself onto a trip and pay. */
+export function Finish({
+  token,
+  bookingSiteUrl,
+  adminUrl,
+  values,
+  tours,
+  creds,
+  readiness,
+  firstBooking,
+  setFirstBooking,
+  markYocoConnected,
+}: StepContext) {
   const [copied, setCopied] = useState(false);
   const done = useRef(false);
 
   useEffect(() => {
-    if (booking) return;
+    if (firstBooking) return;
     let cancelled = false;
     const timer = setInterval(async () => {
       try {
@@ -190,7 +216,7 @@ export function Finish({ token, bookingSiteUrl, adminUrl, businessName, values, 
           "check-test-booking",
           token,
         );
-        if (!cancelled && data.found && data.booking) setBooking(data.booking);
+        if (!cancelled && data.found && data.booking) setFirstBooking(data.booking);
       } catch {
         // Keep polling quietly. A blip here should not alarm anyone.
       }
@@ -199,14 +225,14 @@ export function Finish({ token, bookingSiteUrl, adminUrl, businessName, values, 
       cancelled = true;
       clearInterval(timer);
     };
-  }, [token, booking]);
+  }, [token, firstBooking, setFirstBooking]);
 
   useEffect(() => {
-    if (!booking || done.current) return;
+    if (!firstBooking || done.current) return;
     done.current = true;
     // Already completed is still completed.
     callWizard("complete", token).catch(() => {});
-  }, [booking, token]);
+  }, [firstBooking, token]);
 
   async function copy() {
     try {
@@ -219,108 +245,127 @@ export function Finish({ token, bookingSiteUrl, adminUrl, businessName, values, 
   }
 
   const email = values.operator_email;
-  const yocoDone = Boolean(readiness?.yoco ?? creds.yoco_configured);
-  const waConnected = (readiness?.whatsapp ?? creds.wa_status) === "connected";
+  // A paid booking means payments work, wherever the key was added.
+  const yocoDone = Boolean(creds.yoco_configured || readiness?.yoco || firstBooking);
+  const host = bookingSiteUrl.replace(/^https?:\/\//, "");
+  const departures = tours.reduce((sum, t) => sum + (t.slot_count || 0), 0);
 
   return (
-    <div className="space-y-7">
-      {booking && <Confetti />}
-      <p className="text-[17px]">
-        <strong>{businessName}</strong> is open for bookings. Here&apos;s everything you need.
-      </p>
-
-      <div className="fade-in grid gap-3 sm:grid-cols-2" style={{ animationDelay: "120ms" }}>
-        <div className="flex flex-col rounded-xl border border-line p-5">
-          <p className="eyebrow">Your booking site</p>
-          <p className="mt-2 break-all font-mono text-sm">{bookingSiteUrl.replace(/^https?:\/\//, "") || "Coming by email"}</p>
-          <p className="hint mt-1 flex-1">Share this link anywhere guests find you.</p>
-          {bookingSiteUrl && (
-            <div className="mt-4 flex gap-2">
-              <a href={bookingSiteUrl} target="_blank" rel="noreferrer" className="btn-ghost flex-1">
-                Open
-              </a>
-              <button type="button" className="btn-ghost flex-1" onClick={() => void copy()}>
-                {copied ? "Copied" : "Copy link"}
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="flex flex-col rounded-xl border border-accent/30 bg-mint/40 p-5">
-          <p className="eyebrow">Your dashboard</p>
-          <p className="mt-2 break-all font-mono text-sm">{adminUrl.replace(/^https?:\/\//, "")}</p>
-          <p className="hint mt-1 flex-1">
-            Bookings, calendar, payments and settings. Sign in with {email || "your email"}.
+    <div className="max-w-[608px] space-y-5">
+      <ol className="space-y-2.5">
+        <RunStep state="done" title="Your booking site is open">
+          <p className="hint mt-0.5">
+            {[host, departures > 0 && `${departures} departure${departures === 1 ? "" : "s"} on your calendar`]
+              .filter(Boolean)
+              .join(" · ")}
           </p>
+        </RunStep>
+
+        {yocoDone ? (
+          <RunStep state="done" title="Yoco is connected">
+            <p className="hint mt-0.5">Payments go straight into your Yoco account.</p>
+          </RunStep>
+        ) : (
+          <RunStep state="next" title="Connect Yoco so guests can pay">
+            <ConnectYoco token={token} onConnected={markYocoConnected} />
+          </RunStep>
+        )}
+
+        {firstBooking ? (
+          <RunStep state="done" title="You took your first payment">
+            <p className="hint mt-0.5">Booking, payment and the confirmation email all work.</p>
+          </RunStep>
+        ) : yocoDone ? (
+          <RunStep state="next" title="Book yourself onto a trip and pay">
+            <p className="hint mt-0.5">
+              Open your booking site on your phone, pick any date and pay with your own card. We are watching for
+              it.
+            </p>
+            {bookingSiteUrl && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                <a href={bookingSiteUrl} target="_blank" rel="noreferrer" className="btn-primary">
+                  Open my booking site
+                </a>
+                <button type="button" className="btn-ghost" onClick={() => void copy()}>
+                  {copied ? "Copied" : "Copy link"}
+                </button>
+              </div>
+            )}
+          </RunStep>
+        ) : (
+          <RunStep state="later" title="Book yourself onto a trip and pay">
+            <p className="mt-0.5 text-sm">This is how you check that everything works.</p>
+          </RunStep>
+        )}
+      </ol>
+
+      <p className="hint max-w-[560px]">
+        {readiness?.admin_email_sent
+          ? `We emailed ${email || "you"} a link to set your dashboard password. It works for 48 hours.`
+          : `Check ${email || "your inbox"} for the link to set your dashboard password. Can't find it? Ask your BookingTours contact to send it again.`}{" "}
+        <a
+          className="font-medium text-accent underline-offset-4 hover:underline"
+          href={adminUrl}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Open my dashboard
+        </a>
+      </p>
+    </div>
+  );
+}
+
+/** The pine half of First payment: waiting, then the booking the moment it is paid. */
+export function WaitCard({
+  booking,
+  yocoDone,
+  values,
+  tours,
+  adminUrl,
+}: {
+  booking: TestBooking | null;
+  yocoDone: boolean;
+  values: Values;
+  tours: TourDraft[];
+  adminUrl: string;
+}) {
+  const named = tours.filter((t) => t.name.trim());
+
+  return (
+    <div className="mx-auto w-full max-w-[480px] rounded-[18px] bg-white p-6 [overflow-wrap:anywhere]" aria-live="polite">
+      {booking ? (
+        <div className="fade-in">
+          <h2 className="font-display text-xl font-bold leading-tight">Your first booking is in.</h2>
+          <p className="hint mt-1.5">This is what every booking looks like from now on.</p>
+          <div className="mt-4 rounded-xl bg-mint/50 px-4 py-3.5 text-sm">
+            <span className="text-muted">Paid</span>
+            <b className="block font-display text-3xl font-bold leading-tight tracking-tight tabular-nums">
+              {money(values.currency, booking.total_amount) || booking.total_amount}
+            </b>
+            {/* The booking does not name its tour, so only say it when there is just one. */}
+            {named.length === 1 ? `${named[0].name} · ` : ""}
+            {booking.ref_code}
+            <br />
+            <span className="text-muted">{booking.customer_name}</span>
+          </div>
           <a href={adminUrl} target="_blank" rel="noreferrer" className="btn-primary mt-4">
             Open my dashboard
           </a>
         </div>
-      </div>
-
-      <div className="fade-in" style={{ animationDelay: "240ms" }}>
-        <p className="field mb-3">Three things to finish today</p>
-        <ol className="space-y-4">
-          <Todo done={false} title="Set your dashboard password">
-            {readiness?.admin_email_sent
-              ? `We've just emailed ${email || "you"} a link. It works for 48 hours.`
-              : `Check ${email || "your inbox"} for your password link. Can't find it? Ask your BookingTours contact to resend it.`}
-          </Todo>
-          <Todo done={yocoDone} title="Connect Yoco to get paid">
-            {yocoDone ? (
-              "Payments go straight to your Yoco account."
-            ) : (
-              <>
-                In your dashboard, open{" "}
-                <a className="font-medium text-accent hover:underline" href={`${adminUrl}/settings`} target="_blank" rel="noreferrer">
-                  Settings
-                </a>{" "}
-                and paste your Yoco secret key. Find it in Yoco under Sell online, then Payment gateway.
-              </>
-            )}
-          </Todo>
-          <Todo done={Boolean(booking)} title="Make a test booking">
-            {booking ? (
-              <>
-                It worked. {booking.ref_code} for {booking.customer_name},{" "}
-                {money(values.currency, booking.total_amount) || booking.total_amount}. You&apos;re in business.
-              </>
-            ) : (
-              <>
-                Book yourself onto one of your tours and pay. It&apos;s the only way to know the whole thing
-                works.{" "}
-                <span className="inline-flex items-center gap-1.5 text-accent" aria-live="polite">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" /> Watching for it
-                </span>
-              </>
-            )}
-          </Todo>
-        </ol>
-      </div>
-
-      <div className="fade-in" style={{ animationDelay: "360ms" }}>
-        <p className="field mb-3">What comes next</p>
-        <ol className="space-y-2">
-          <Stage n={2} title="Look professional" when="this week">
-            {site
-              ? "We've drafted your logo, colours and headline from your website. Check them in your dashboard under Setup, about ten minutes."
-              : "Add your logo, colours and photos in your dashboard under Setup, about ten minutes."}
-          </Stage>
-          <Stage n={3} title="Run the day" when="before your first trip">
-            What guests bring, waivers, guides and reminders. Your dashboard reminds you when a trip with guests is a
-            week away.
-          </Stage>
-          <Stage n={4} title="Grow" when="once bookings come in">
-            Reviews, marketing, vouchers and promo codes.
-          </Stage>
-        </ol>
-      </div>
-
-      <p className="rounded-lg bg-bg px-4 py-3 text-sm text-muted">
-        {waConnected
-          ? "WhatsApp is connected. Your assistant answers guests there too."
-          : "Connecting WhatsApp is a short session of its own. Your BookingTours contact will set it up with you and tell you what to have ready. There is nothing else to do today."}
-      </p>
+      ) : (
+        <>
+          <h2 className="flex items-center font-display text-xl font-bold leading-tight">
+            <span className="mr-2.5 h-[9px] w-[9px] shrink-0 animate-pulse rounded-full bg-accent motion-reduce:animate-none" aria-hidden="true" />
+            Waiting for your first booking
+          </h2>
+          <p className="hint mt-1.5">
+            {yocoDone
+              ? "Nothing yet. It shows here within a few seconds of you paying."
+              : "Connect Yoco first, then make a booking on your own site."}
+          </p>
+        </>
+      )}
     </div>
   );
 }
