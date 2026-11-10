@@ -117,7 +117,7 @@ export const STEPS: Step[] = [
     label: "Cancellations",
     title: "What if a trip doesn't go ahead?",
     explain:
-      "A guest cancels from My Bookings and chooses a voucher for the full amount or a refund at your policy's percentage. A card refund waits on your Refunds page until you press Submit refund.",
+      "A guest cancels from My Bookings and gets back your policy's percentage, as a refund or as a voucher. A card refund waits on your Refunds page until you press Submit refund.",
     ask: "How much do guests get back if they cancel? For example: everything up to 48 hours before, half up to 24 hours, nothing after that.",
     fields: [
       { key: "refund_policy_tiers", label: "Refund tiers", kind: "tiers" },

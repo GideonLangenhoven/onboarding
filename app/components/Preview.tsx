@@ -105,7 +105,7 @@ export default function Preview({
           {policy && (
             <p className="rounded-xl bg-mint/50 px-3.5 py-2.5 text-[13px] text-ink">
               <span className="block text-xs text-muted">Cancellation policy</span>
-              {policy}. Or take a voucher for the full amount.
+              {policy}. As a refund or a voucher.
             </p>
           )}
           {named.length > 0 && (

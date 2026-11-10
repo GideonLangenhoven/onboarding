@@ -82,9 +82,8 @@ export function Refunds({ values, set }: StepContext) {
           When a guest cancels
         </h2>
         <p className="hint">
-          A guest who cancels can take a voucher for the full amount, or a refund. Choose how much of a refund they
-          get, depending on how early they cancel. Guests see this before they pay. Refunds wait on your Refunds
-          page until you send them.
+          Choose how much a guest gets back, depending on how early they cancel. They can take it as a refund or as
+          a voucher. Guests see this before they pay. Refunds wait on your Refunds page until you send them.
         </p>
 
         <div className="space-y-2" role="radiogroup" aria-labelledby="guest-cancels">
