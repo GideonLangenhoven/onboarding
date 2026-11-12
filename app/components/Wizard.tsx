@@ -167,13 +167,13 @@ function Check() {
 }
 
 /** "What is this?" plus, where the assistant can help, the talk or type switch. */
-function ScreenHead({
+export function ScreenHead({
   step,
   mode,
   onMode,
   onExplain,
 }: {
-  step: Step;
+  step: Pick<Step, "explain" | "fields"> & { id: string };
   mode: SetupMode;
   onMode: (mode: SetupMode) => void;
   onExplain: () => void;

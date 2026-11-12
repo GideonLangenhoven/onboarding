@@ -138,37 +138,25 @@ function ConnectWhatsApp({ token, session }: { token: string; session: Session }
 
   if (reason && !creds) return <DeadEnd reason={reason} />;
 
-  return (
-    <div className="mx-auto min-h-dvh max-w-2xl px-4 py-10">
-      <div className="mb-8 flex items-center gap-2.5">
-        <Mark />
-        <span className="font-semibold">BookingTours</span>
-      </div>
-      <div className="card fade-in">
-        <p className="eyebrow">WhatsApp</p>
-        <h1 className="mt-2 font-display text-[1.75rem] font-semibold leading-tight tracking-tight sm:text-[2.1rem]">
-          Connect your WhatsApp number
-        </h1>
-        <p className="mt-2 max-w-xl text-[15px] text-muted">
-          Guests message this number and your assistant replies, day and night. It takes about five minutes with your
-          phone next to you. Once it shows as connected, close this tab and go back to your dashboard.
-        </p>
-        <div className="mt-7">
-          {creds ? (
-            <WhatsApp token={token} creds={creds} businessName={session.business_name || "Your business"} refresh={refresh} />
-          ) : (
-            <p className="text-sm text-muted" role="status">
-              Opening your WhatsApp setup
-            </p>
-          )}
+  if (!creds) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center" role="status">
+        <div className="flex items-center gap-3 text-muted">
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-accent border-t-transparent" />
+          Opening your WhatsApp setup
         </div>
-        {reason && (
-          <p className="mt-6 rounded-lg border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger" role="alert">
-            {reason}
-          </p>
-        )}
       </div>
-    </div>
+    );
+  }
+
+  return (
+    <WhatsApp
+      token={token}
+      creds={creds}
+      businessName={session.business_name || "Your business"}
+      refresh={refresh}
+      notice={reason}
+    />
   );
 }
 

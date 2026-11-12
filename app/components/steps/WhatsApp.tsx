@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { TextArea, TextField } from "../Field";
+import Mark from "../Mark";
+import { ScreenHead } from "../Wizard";
+import { Tick } from "./Welcome";
 import { callWizard } from "../../lib/api";
 import type { StepContext } from "../../lib/onboarding";
 
@@ -77,22 +80,115 @@ function Steps({ items }: { items: string[] }) {
 }
 
 const WHERE = [
-  {
-    value: true,
-    name: "Yes, in the WhatsApp Business app",
-    detail: "Your chats and contacts stay on your phone. Needs app version 2.24.17 or newer.",
-  },
-  {
-    value: false,
-    name: "No, it's new or not on WhatsApp",
-    detail: "Meta checks it with an SMS or a phone call.",
-  },
+  { value: true, name: "Yes, in the WhatsApp Business app", detail: "Your chats and contacts stay on your phone." },
+  { value: false, name: "No, it's new or not on WhatsApp", detail: "Meta checks it with an SMS or a phone call." },
 ];
 
-export function WhatsApp({ token, creds, businessName, refresh }: Pick<StepContext, "token" | "creds" | "businessName" | "refresh">) {
+const HAVE = [
+  ["Your phone", ", with your business number in it"],
+  ["Your Facebook login", ", the one for your business page. No page yet? Meta creates one."],
+];
+
+type Screen = "start" | "number" | "connect";
+
+const HEAD: Record<Screen, { label: string; title: string; intro?: string; explain?: string }> = {
+  start: {
+    label: "",
+    title: "Connect your WhatsApp number.",
+    intro: "Guests message this number and your assistant replies, day and night. Have these ready:",
+  },
+  number: {
+    label: "Your number",
+    title: "Is this number on WhatsApp already?",
+    explain:
+      "If the number is in the WhatsApp Business app, the app must be version 2.24.17 or newer. Coming from the regular WhatsApp app? Installing WhatsApp Business moves your number and chats across. A new number gets a PIN that protects it. You get ten tries in three days, so check it before you continue.",
+  },
+  connect: {
+    label: "Connect",
+    title: "Connect with Facebook.",
+    intro: "Meta's window opens. Your Facebook password stays with Meta. We never see it.",
+  },
+};
+
+/** The pine half: the chat as a guest sees it. */
+function Chat({ businessName }: { businessName: string }) {
+  return (
+    <figure aria-label="How guests see your WhatsApp chat" className="mx-auto max-w-[360px] select-none">
+      <div className="overflow-hidden rounded-[14px] bg-white">
+        <div className="flex items-center gap-2.5 bg-bg px-3.5 py-3">
+          <span
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-bold text-white"
+            aria-hidden="true"
+          >
+            {businessName.trim().charAt(0).toUpperCase() || "B"}
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-sm font-semibold text-ink">{businessName}</span>
+            <span className="block text-xs text-muted">WhatsApp</span>
+          </span>
+        </div>
+        <div className="space-y-2 p-3.5 text-[13px] text-ink">
+          <p className="ml-auto w-fit max-w-[80%] rounded-xl bg-mint px-3.5 py-2.5">
+            Hi, do you have space for two on Saturday?
+          </p>
+          <p className="w-fit max-w-[80%] rounded-xl border border-line px-3.5 py-2.5">
+            Hi! Yes, we do. Shall I book it for you?
+          </p>
+        </div>
+      </div>
+      <figcaption className="mt-3 text-center text-[13px] text-white/75">
+        Guests see your business name at the top of the chat.
+      </figcaption>
+    </figure>
+  );
+}
+
+/** The pine half of the last screen: what Meta's window asks for, in order. */
+function MetaWindow({ onBusinessApp, businessName }: { onBusinessApp: boolean; businessName: string }) {
+  return (
+    <div className="mx-auto w-full max-w-[480px] rounded-[18px] bg-white p-6 [overflow-wrap:anywhere]">
+      <h2 className="mb-4 font-display text-xl font-bold leading-tight">In Meta&apos;s window</h2>
+      <Steps
+        items={[
+          "Log in to Facebook.",
+          "Choose your business, or create one.",
+          ...(onBusinessApp
+            ? [
+                "Choose your existing WhatsApp Business app account and enter your number. Meta shows you a code.",
+                "On your phone, open Facebook's message in WhatsApp Business. Tap Connect, then Connect to the Business Platform, and choose whether to share your chat history.",
+                "Back in Meta's window, enter the code and press Finish.",
+              ]
+            : [
+                `Create your WhatsApp Business account. Use ${businessName} as the display name.`,
+                "Add your number and enter the code Meta sends you.",
+                "Press Finish. This page tells you when the number is live.",
+              ]),
+        ]}
+      />
+    </div>
+  );
+}
+
+/**
+ * The whole WhatsApp connection, in the setup wizard's two-half look: what to have
+ * ready, where the number is now, then Meta's window.
+ */
+export function WhatsApp({
+  token,
+  creds,
+  businessName,
+  refresh,
+  notice,
+}: Pick<StepContext, "token" | "creds" | "businessName" | "refresh"> & {
+  /** Something the page above could not do, such as reload after connecting. */
+  notice?: string;
+}) {
   const signup = creds.wa_signup || null;
   const [phone, setPhone] = useState<Phone | null>(null);
   const [reconnect, setReconnect] = useState(false);
+  const [screen, setScreen] = useState<Screen>("start");
+  // Which way the next screen slides in.
+  const [dir, setDir] = useState<"forward" | "back">("forward");
   const [onBusinessApp, setOnBusinessApp] = useState<boolean | null>(null);
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState<"" | "meta" | "saving">("");
@@ -102,6 +198,12 @@ export function WhatsApp({ token, creds, businessName, refresh }: Pick<StepConte
   const [manualPhoneId, setManualPhoneId] = useState("");
   /** Ids Meta's window reports on Finish, picked up before the login callback fires. */
   const reported = useRef<{ phone_number_id?: string; waba_id?: string }>({});
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  const connected = creds.wa_status === "connected" && !reconnect;
+  // Without Meta's sign-in there is nothing to ask about the number.
+  const order: Screen[] = signup ? ["start", "number", "connect"] : ["start", "connect"];
+  const at = order.indexOf(screen);
 
   useEffect(() => {
     if (!signup) return;
@@ -137,6 +239,24 @@ export function WhatsApp({ token, creds, businessName, refresh }: Pick<StepConte
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [screen, connected]);
+
+  function go(to: Screen) {
+    setMessage("");
+    setDir(order.indexOf(to) < at ? "back" : "forward");
+    setScreen(to);
+  }
+
+  function next() {
+    if (screen !== "number") return;
+    if (onBusinessApp === null) return setMessage("Choose one to continue.");
+    if (!onBusinessApp && !/^\d{6}$/.test(pin)) return setMessage("Choose a 6-digit PIN first.");
+    go("connect");
+  }
+
   async function connect(payload: Record<string, unknown>) {
     setBusy("saving");
     setMessage("");
@@ -153,15 +273,7 @@ export function WhatsApp({ token, creds, businessName, refresh }: Pick<StepConte
   }
 
   function openMeta() {
-    if (!signup || !window.FB) return;
-    if (onBusinessApp === null) {
-      setMessage("First tell us whether the number is already in the WhatsApp Business app.");
-      return;
-    }
-    if (!onBusinessApp && !/^\d{6}$/.test(pin)) {
-      setMessage("Choose a 6-digit PIN first.");
-      return;
-    }
+    if (!signup || !window.FB || onBusinessApp === null) return;
     setMessage("");
     setBusy("meta");
     reported.current = {};
@@ -188,179 +300,256 @@ export function WhatsApp({ token, creds, businessName, refresh }: Pick<StepConte
     );
   }
 
-  if (creds.wa_status === "connected" && !reconnect) {
-    const live = !phone?.status || phone.status === "CONNECTED";
-    return (
-      <div className="space-y-5">
-        <div className="rounded-xl border border-accent/30 bg-mint/40 p-5">
-          <p className="font-semibold">WhatsApp is connected</p>
-          <p className="hint mt-1">
-            {phone?.display_phone_number
-              ? `${phone.display_phone_number}${phone.verified_name ? `, shown to guests as ${phone.verified_name}` : ""}. `
-              : ""}
-            Guests who message this number get your assistant&apos;s reply.
-          </p>
-          {!live && (
-            <p className="mt-2 text-[13px] text-warm">
-              WhatsApp still lists this number as {String(phone?.status).toLowerCase()}. Your BookingTours contact will
-              check it before you go live.
-            </p>
-          )}
-        </div>
-        <button type="button" className="btn-small" onClick={() => setReconnect(true)}>
-          Connect a different number
-        </button>
-      </div>
-    );
-  }
-
+  const live = !phone?.status || phone.status === "CONNECTED";
+  const head = connected
+    ? {
+        label: "",
+        title: "WhatsApp is connected.",
+        intro: `${
+          phone?.display_phone_number
+            ? `${phone.display_phone_number}${phone.verified_name ? `, shown to guests as ${phone.verified_name}` : ""}. `
+            : ""
+        }Guests who message this number get your assistant's reply.`,
+        explain: undefined,
+      }
+    : screen === "connect" && !signup
+      ? {
+          label: "Connect",
+          title: "Enter your WhatsApp details.",
+          intro:
+            "Connecting through Facebook isn't switched on for this page yet. Your BookingTours contact connects your number with you on the call. If they have sent you an access token, enter it below.",
+          explain: undefined,
+        }
+      : HEAD[screen];
   const waiting = busy === "meta" ? "Finish in Meta's window" : busy === "saving" ? "Connecting your number" : "";
+  const alert = message || notice;
 
   return (
-    <div className="space-y-7">
-      {signup ? (
-        <>
-          <div className="panel">
-            <p className="field">Before you start, have these ready</p>
-            <Steps
-              items={[
-                "The phone with your business number in it. Meta sends it a code.",
-                "The Facebook login you use for your business page. No page yet? Meta creates one for you along the way.",
-                "If the number is not on WhatsApp yet: a 6-digit PIN you will remember. WhatsApp uses it to protect your number.",
-              ]}
-            />
-          </div>
+    <div className="flex min-h-dvh flex-col bg-white">
+      <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2.5 border-b border-line bg-white px-4 text-sm sm:px-8 lg:px-14">
+        <Mark />
+        <strong className="font-display text-[15px]">BookingTours</strong>
+        <span className="hidden min-w-0 truncate text-muted sm:inline">Connecting WhatsApp for {businessName}</span>
+      </header>
 
-          <div>
-            <p className="field">Is this number already on WhatsApp on that phone?</p>
-            <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Where the number is now">
-              {WHERE.map((option) => {
-                const on = onBusinessApp === option.value;
-                return (
-                  <button
-                    key={option.name}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    onClick={() => setOnBusinessApp(option.value)}
-                    className={`rounded-xl border p-3.5 text-left transition ${
-                      on ? "border-accent bg-mint/40 ring-1 ring-accent" : "border-line hover:border-line-strong"
-                    }`}
-                  >
-                    <span className="block text-sm font-semibold">{option.name}</span>
-                    <span className="hint text-[13px]">{option.detail}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <p className="hint mt-2">
-              On the regular WhatsApp app instead? Install the free WhatsApp Business app first. It moves your number
-              and chats across. Then pick the first option.
-            </p>
-          </div>
-
-          {onBusinessApp === false && (
-          <TextField
-            id="wa_pin"
-            label="Your 6-digit WhatsApp PIN"
-            hint="Pick six digits and write them down. If this number already has a two-step verification PIN in WhatsApp, enter that one instead. You get ten tries in three days, so check it before you continue."
-            inputMode="numeric"
-            autoComplete="off"
-            maxLength={6}
-            value={pin}
-            onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
-          />
-          )}
-
-          <div>
-            <button type="button" className="btn-primary" onClick={openMeta} disabled={Boolean(busy) || !sdkReady}>
-              {waiting || (sdkReady ? "Connect with Facebook" : "Loading Meta sign-in")}
-            </button>
-            <p className="hint mt-2">Opens Meta&apos;s window. Your Facebook password stays with Meta; we never see it.</p>
-          </div>
-
-          <div className="panel">
-            <p className="field">What happens in Meta&apos;s window</p>
-            <Steps
-              items={
-                onBusinessApp
-                  ? [
-                      "Log in to Facebook.",
-                      "Choose your business, or create one with your business name.",
-                      "Choose to connect your existing WhatsApp Business app account and enter your number. Meta shows you a code.",
-                      "On your phone, open the message from Facebook in WhatsApp Business, tap Connect, then Connect to the Business Platform, and choose whether to share your chat history.",
-                      "Back in Meta's window, enter the code and press Finish. We take it from there and tell you here when the number is live.",
-                    ]
-                  : [
-                      "Log in to Facebook.",
-                      "Choose your business, or create one with your business name.",
-                      `Create your WhatsApp Business account. The display name is what guests see at the top of the chat, so use ${businessName}.`,
-                      "Add your number and type in the code Meta sends you.",
-                      "Press Finish. We take it from there and tell you here when the number is live.",
-                    ]
-              }
-            />
-          </div>
-        </>
-      ) : (
-        <div className="panel">
-          <p className="text-sm">
-            Connecting through Facebook isn&apos;t switched on for this page yet. Your BookingTours contact connects your
-            number with you on the call. If they have sent you an access token, enter it below.
-          </p>
-        </div>
-      )}
-
-      {message && (
-        <p className="rounded-lg border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger" role="alert">
-          {message}
-        </p>
-      )}
-
-      <details className="group rounded-xl border border-line" open={!signup}>
-        <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm">
-          <span className="font-medium">Have an access token from your BookingTours contact? Enter the details by hand</span>
-          <span className="ml-3 text-muted transition group-open:rotate-180" aria-hidden="true">
-            ⌄
-          </span>
-        </summary>
-        <div className="space-y-5 border-t border-line p-4">
-          <Steps
-            items={[
-              `Share your WhatsApp account with BookingTours. In business.facebook.com open Settings, then Business settings. Under Users choose Partners, press Add and pick "Give a partner access to your assets". Enter partner business ID ${PARTNER_BUSINESS_ID} (it shows as CapeWeb), tick your WhatsApp account, switch on Full control and save.`,
-              "Tell your BookingTours contact. They create the access token for you and send it to you securely.",
-              'Find your Phone Number ID. In business.facebook.com open WhatsApp Manager, then Phone numbers, and click your number. Copy "Phone number ID". It is a long number, not your phone number.',
-              "Paste both below. We check them with Meta before saving.",
-            ]}
-          />
-          <TextArea
-            id="wa_token"
-            label="Access token"
-            rows={3}
-            autoComplete="off"
-            spellCheck={false}
-            value={manualToken}
-            onChange={(e) => setManualToken(e.target.value)}
-          />
-          <TextField
-            id="wa_phone_id"
-            label="Phone Number ID"
-            hint="Digits only, for example 123456789012345."
-            inputMode="numeric"
-            autoComplete="off"
-            value={manualPhoneId}
-            onChange={(e) => setManualPhoneId(e.target.value)}
-          />
-          <button
-            type="button"
-            className="btn-ghost"
-            disabled={Boolean(busy) || !manualToken.trim() || !manualPhoneId.trim()}
-            onClick={() => void connect({ wa_token: manualToken.trim(), wa_phone_id: manualPhoneId.trim() })}
+      <div className="grid flex-1 min-[900px]:grid-cols-2">
+        <main className="flex min-w-0 flex-col justify-center px-4 py-8 sm:px-8 sm:py-10 lg:px-14 lg:py-14">
+          <form
+            key={connected ? "connected" : screen}
+            data-dir={dir}
+            className="step-in flex flex-col gap-6"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              next();
+            }}
           >
-            {busy === "saving" ? "Checking with Meta" : "Save and check with Meta"}
-          </button>
-        </div>
-      </details>
+            {!connected && at > 0 && (
+              <div className="max-w-[520px] space-y-2 text-sm text-muted">
+                <p>
+                  <b className="font-semibold text-ink">{head.label}</b> · step {at} of {order.length - 1}
+                </p>
+                <div
+                  className="h-1.5 overflow-hidden rounded-full bg-mint"
+                  role="progressbar"
+                  aria-label="WhatsApp setup progress"
+                  aria-valuemin={0}
+                  aria-valuemax={order.length - 1}
+                  aria-valuenow={at}
+                  aria-valuetext={`${head.label}, step ${at} of ${order.length - 1}`}
+                >
+                  <div
+                    className="h-full rounded-full bg-accent transition-[width] duration-500 motion-reduce:transition-none"
+                    style={{ width: `${(at / (order.length - 1)) * 100}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <h1
+              ref={heading}
+              tabIndex={-1}
+              className="max-w-[16ch] font-display text-[clamp(30px,3.6vw,44px)] font-bold leading-[1.06] tracking-[-0.025em] outline-none"
+            >
+              {head.title}
+            </h1>
+            {head.intro && <p className="max-w-[46ch] text-[17px] leading-relaxed">{head.intro}</p>}
+            {head.explain && (
+              <ScreenHead step={{ id: screen, explain: head.explain }} mode="type" onMode={() => {}} onExplain={() => {}} />
+            )}
+
+            {connected ? (
+              <>
+                {!live && (
+                  <p className="max-w-[46ch] text-sm text-warm">
+                    WhatsApp still lists this number as {String(phone?.status).toLowerCase()}. Your BookingTours contact
+                    will check it.
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+                  <button
+                    type="button"
+                    className="btn-small"
+                    onClick={() => {
+                      setReconnect(true);
+                      setDir("forward");
+                      setScreen(order[1]);
+                    }}
+                  >
+                    Connect a different number
+                  </button>
+                  <span className="hint">Close this tab to go back to your dashboard.</span>
+                </div>
+              </>
+            ) : screen === "start" ? (
+              <>
+                <ul className="max-w-xl divide-y divide-line">
+                  {HAVE.map(([title, rest]) => (
+                    <li key={title} className="flex gap-3 py-2.5 text-[15px]">
+                      <Tick />
+                      <span className="min-w-0 break-words">
+                        <strong>{title}</strong>
+                        {rest}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+                  <button type="button" className="btn-primary" onClick={() => go(order[1])}>
+                    Start
+                  </button>
+                  <span className="hint">It takes about five minutes.</span>
+                </div>
+              </>
+            ) : screen === "number" ? (
+              <>
+                <div className="max-w-[560px] space-y-2" role="radiogroup" aria-label="Where the number is now">
+                  {WHERE.map((option) => (
+                    <button
+                      key={option.name}
+                      type="button"
+                      role="radio"
+                      aria-checked={onBusinessApp === option.value}
+                      onClick={() => {
+                        setOnBusinessApp(option.value);
+                        setMessage("");
+                      }}
+                      className="opt"
+                    >
+                      <span className="block text-[15px] font-semibold">{option.name}</span>
+                      <span className="hint">{option.detail}</span>
+                    </button>
+                  ))}
+                  <p className="hint pt-1">
+                    On the regular WhatsApp app? Install the free WhatsApp Business app first, then choose Yes.
+                  </p>
+                </div>
+                {onBusinessApp === false && (
+                  <div className="fade-in max-w-[560px]">
+                    <TextField
+                      id="wa_pin"
+                      label="Choose a 6-digit PIN"
+                      hint="Write it down. If this number already has a two-step verification PIN in WhatsApp, enter that one."
+                      inputMode="numeric"
+                      autoComplete="off"
+                      maxLength={6}
+                      value={pin}
+                      onChange={(e) => {
+                        setPin(e.target.value.replace(/\D/g, "").slice(0, 6));
+                        setMessage("");
+                      }}
+                    />
+                  </div>
+                )}
+              </>
+            ) : null}
+
+            {alert && (
+              <p className="max-w-[560px] rounded-lg border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger" role="alert">
+                {alert}
+              </p>
+            )}
+
+            {!connected && at > 0 && (
+              <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
+                <button type="button" className="btn-ghost" onClick={() => go(order[at - 1])} disabled={Boolean(busy)}>
+                  Back
+                </button>
+                {screen === "number" ? (
+                  <button type="submit" className="btn-primary">
+                    Continue
+                  </button>
+                ) : (
+                  signup && (
+                    <button type="button" className="btn-primary" onClick={openMeta} disabled={Boolean(busy) || !sdkReady}>
+                      {waiting || (sdkReady ? "Connect with Facebook" : "Loading Meta sign-in")}
+                    </button>
+                  )
+                )}
+              </div>
+            )}
+
+            {!connected && screen === "connect" && (
+              <details className="group max-w-[560px] rounded-xl border border-line" open={!signup}>
+                <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm">
+                  <span className="font-medium">Have an access token? Enter it by hand</span>
+                  <span className="ml-3 text-muted transition group-open:rotate-180" aria-hidden="true">
+                    ⌄
+                  </span>
+                </summary>
+                <div className="space-y-5 border-t border-line p-4">
+                  <Steps
+                    items={[
+                      `Share your WhatsApp account with BookingTours. In business.facebook.com open Settings, then Business settings. Under Users choose Partners, press Add and pick "Give a partner access to your assets". Enter partner business ID ${PARTNER_BUSINESS_ID} (it shows as CapeWeb), tick your WhatsApp account, switch on Full control and save.`,
+                      "Tell your BookingTours contact. They create the access token for you and send it to you securely.",
+                      'Find your Phone Number ID. In business.facebook.com open WhatsApp Manager, then Phone numbers, and click your number. Copy "Phone number ID". It is a long number, not your phone number.',
+                      "Paste both below. We check them with Meta before saving.",
+                    ]}
+                  />
+                  <TextArea
+                    id="wa_token"
+                    label="Access token"
+                    rows={3}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={manualToken}
+                    onChange={(e) => setManualToken(e.target.value)}
+                  />
+                  <TextField
+                    id="wa_phone_id"
+                    label="Phone Number ID"
+                    hint="Digits only, for example 123456789012345."
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={manualPhoneId}
+                    onChange={(e) => setManualPhoneId(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    disabled={Boolean(busy) || !manualToken.trim() || !manualPhoneId.trim()}
+                    onClick={() => void connect({ wa_token: manualToken.trim(), wa_phone_id: manualPhoneId.trim() })}
+                  >
+                    {busy === "saving" ? "Checking with Meta" : "Save and check with Meta"}
+                  </button>
+                </div>
+              </details>
+            )}
+          </form>
+        </main>
+
+        <aside className="min-w-0 bg-pine">
+          <div className="sticky top-14 flex items-center justify-center px-4 py-8 sm:p-10 min-[900px]:min-h-[calc(100dvh-3.5rem)] lg:p-14">
+            <div className="w-full min-w-0 max-w-[560px]">
+              {!connected && screen === "connect" && signup && onBusinessApp !== null ? (
+                <MetaWindow onBusinessApp={onBusinessApp} businessName={businessName} />
+              ) : (
+                <Chat businessName={businessName} />
+              )}
+            </div>
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }

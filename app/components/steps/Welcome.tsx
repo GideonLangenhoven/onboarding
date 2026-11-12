@@ -2,7 +2,7 @@
 
 import type { StepContext } from "../../lib/onboarding";
 
-function Tick() {
+export function Tick() {
   return (
     <span className="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent text-white" aria-hidden="true">
       <svg viewBox="0 0 16 16" className="h-3 w-3">
