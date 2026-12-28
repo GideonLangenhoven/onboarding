@@ -70,6 +70,21 @@ export type TourDraft = {
 
 export type RefundTier = { hours_before: number; refund_percent: number };
 
+/** Mirrors hasOwnWaiver in the edge function: shorter than this and guests get the standard wording. */
+export function hasOwnWaiver(html: string | undefined) {
+  return waiverLines(html).join(" ").length >= 100;
+}
+
+/** The saved waiver as plain lines, to read back. The server escapes what was typed; undo that here. */
+export function waiverLines(html: string | undefined) {
+  return (html || "")
+    .replace(/<br\s*\/?>|<\/p>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&")
+    .split("\n").map((line) => line.trim()).filter(Boolean);
+}
+
 export type Faq = { question: string; answer: string };
 
 /** Every business-column answer, held as a string and coerced by the server. */

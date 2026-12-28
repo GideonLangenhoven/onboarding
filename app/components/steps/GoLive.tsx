@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { callWizard } from "../../lib/api";
-import { countSlots, duration, money, type StepContext, type TestBooking, type TourDraft, type Values } from "../../lib/onboarding";
+import { countSlots, duration, hasOwnWaiver, money, type StepContext, type TestBooking, type TourDraft, type Values } from "../../lib/onboarding";
 import { describeTier, readTiers } from "./Refunds";
+import { ReadWaiver } from "./Waiver";
 
 function Row({
   label,
@@ -78,6 +79,13 @@ export function Review({ values, tours, businessName, goTo }: StepContext) {
         })}
         <Row label="If a guest cancels" onEdit={() => goTo("refunds")}>
           {readTiers(values.refund_policy_tiers).map(describeTier).join(" · ")}
+        </Row>
+        <Row
+          label="Your waiver"
+          warn={hasOwnWaiver(values.waiver_text) ? undefined : "Write your waiver before you open your site."}
+          onEdit={() => goTo("waiver")}
+        >
+          {hasOwnWaiver(values.waiver_text) ? <ReadWaiver html={values.waiver_text} /> : "Not written yet"}
         </Row>
       </ul>
       <p className="hint">You can change any of this later in Settings.</p>
@@ -244,7 +252,8 @@ export function Finish({
     }
   }
 
-  const email = values.operator_email;
+  // The login goes to the invited address, which can differ from the bookings address.
+  const email = values.login_email || values.operator_email;
   // A paid booking means payments work, wherever the key was added.
   const yocoDone = Boolean(creds.yoco_configured || readiness?.yoco || firstBooking);
   const host = bookingSiteUrl.replace(/^https?:\/\//, "");

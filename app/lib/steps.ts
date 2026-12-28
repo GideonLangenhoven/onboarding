@@ -1,11 +1,11 @@
 import type { AssistField, Values } from "./onboarding";
-import { isValidTimezone } from "./onboarding";
+import { hasOwnWaiver, isValidTimezone } from "./onboarding";
 
 /** The step names this wizard saves through save-step. */
-export type Section = "identity" | "refunds" | "tours";
+export type Section = "identity" | "refunds" | "tours" | "waiver";
 
 /** Exactly the columns each section is allowed to write. */
-export const SECTION_KEYS: Record<Exclude<Section, "tours">, string[]> = {
+export const SECTION_KEYS: Record<Exclude<Section, "tours" | "waiver">, string[]> = {
   identity: [
     "name",
     "business_name",
@@ -24,13 +24,13 @@ export const SECTION_KEYS: Record<Exclude<Section, "tours">, string[]> = {
 // The meeting point is asked per tour, on the tours screen. A business-wide meeting
 // point saved by an earlier version stays on the business as the fallback: this
 // wizard no longer asks for it and never writes it.
-export type StepId = "welcome" | "find" | "business" | "tours" | "refunds" | "review" | "finish";
+export type StepId = "welcome" | "find" | "business" | "tours" | "refunds" | "waiver" | "review" | "finish";
 
 export type Step = {
   id: StepId;
   /** null means this screen has nothing to save through save-step. */
   section: Section | null;
-  /** Shown in the progress line, "<label> · step N of 6". Welcome has none. */
+  /** Shown in the progress line, "<label> · step N of 7". Welcome has none. */
   label: string;
   title: string;
   intro?: string;
@@ -125,6 +125,25 @@ export const STEPS: Step[] = [
     ],
   },
   {
+    id: "waiver",
+    section: "waiver",
+    label: "Your waiver",
+    title: "What do guests sign before a trip?",
+    intro:
+      "Every guest signs a waiver. Tell us what can go wrong on your trips and what guests must do, and we put your answers into it.",
+    explain:
+      "Guests get a Sign waiver button in their confirmation and their reminder. A group must have signed before you can check it in. Your two answers become the first two sections. The rest covers fitness, belongings, photos and guests under 18.",
+    ask: "What could go wrong on your trips, and what rules must guests follow to stay safe?",
+    fields: [
+      { key: "waiver_risks", label: "What can go wrong", kind: "long", hint: "only risks they mention, one per line" },
+      { key: "waiver_rules", label: "What guests must do", kind: "long", hint: "only rules they mention, one per line" },
+    ],
+    validate: (v) =>
+      hasOwnWaiver(v.waiver_text) || (v.waiver_risks?.trim() && v.waiver_rules?.trim())
+        ? null
+        : "Please fill in both boxes, so guests sign a waiver that fits your trips.",
+  },
+  {
     id: "review",
     section: null,
     label: "Open your site",
@@ -144,7 +163,7 @@ export const STEPS: Step[] = [
 export const REVIEW_INDEX = STEPS.findIndex((s) => s.id === "review");
 export const FINISH_INDEX = STEPS.length - 1;
 
-/** Welcome is not counted: "step N of 6" starts at Find. */
+/** Welcome is not counted: "step N of 7" starts at Find. */
 export const STEP_COUNT = STEPS.length - 1;
 
 // Sections the server may still remember from screens this wizard no longer has

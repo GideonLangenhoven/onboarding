@@ -8,6 +8,7 @@ import {
   applyTourFills,
   emptyRange,
   emptyTour,
+  hasOwnWaiver,
   type Credentials,
   type FillValue,
   type Readiness,
@@ -32,6 +33,7 @@ import {
 import { Business, Find } from "./steps/Identity";
 import { Refunds, describeTier, readTiers } from "./steps/Refunds";
 import { Tours } from "./steps/Tours";
+import { Waiver } from "./steps/Waiver";
 import { Welcome } from "./steps/Welcome";
 import { Finish, Review, WaitCard } from "./steps/GoLive";
 import Preview from "./Preview";
@@ -45,6 +47,7 @@ const SCREENS: Record<string, ComponentType<StepContext>> = {
   business: Business,
   tours: Tours,
   refunds: Refunds,
+  waiver: Waiver,
   review: Review,
   finish: Finish,
 };
@@ -59,6 +62,7 @@ const CAPTIONS: Record<string, string> = {
   business: "Your business name, as guests see it.",
   tours: "Your tours, as guests see them.",
   refunds: "Guests see your policy before they pay.",
+  waiver: "Guests sign your waiver before the trip.",
   review: "Guests can book here as soon as you open it.",
 };
 
@@ -99,6 +103,7 @@ type State = {
   tours?: Record<string, unknown>[];
   creds?: Credentials;
   wizard_step?: string;
+  login_email?: string;
   setup?: { mode: SetupMode | null; site: SiteSummary | null };
 };
 
@@ -256,14 +261,16 @@ export default function Wizard({ token, session }: { token: string; session: Ses
   const [firstBooking, setFirstBooking] = useState<TestBooking | null>(null);
 
   const dirty = useRef(false);
+  // Tours the server has, so one removed on screen is also taken off the booking site.
+  const savedTours = useRef<string[]>([]);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const heading = useRef<HTMLHeadingElement>(null);
   const opened = useRef<{ id: string; at: number } | null>(null);
 
   const step = STEPS[index];
-  // v4: the meeting point step went and tours moved before cancellations, so positions
+  // v5: the waiver step came in before the last check, so positions
   // saved by an older wizard are meaningless. Those resume from the server's wizard_step.
-  const storageKey = `bookingtours-wizard-v4-step-${token}`;
+  const storageKey = `bookingtours-wizard-v5-step-${token}`;
   // Once go-live has run the server refuses save-step, so nothing before it is editable.
   const live = values.subscription_status === "ACTIVE";
 
@@ -310,11 +317,18 @@ export default function Wizard({ token, session }: { token: string; session: Ses
     const business = toValues(data.business || {});
     // The website lives with the drafts it produced, not on the business row.
     if (data.setup?.site?.url && !business.website) business.website = data.setup.site.url;
-    setValues(business);
+    if (data.login_email) business.login_email = data.login_email;
+    // The two waiver answers live only on screen until Continue, so a reload of saved data keeps them.
+    setValues((current) => ({
+      ...business,
+      ...(current.waiver_risks ? { waiver_risks: current.waiver_risks } : {}),
+      ...(current.waiver_rules ? { waiver_rules: current.waiver_rules } : {}),
+    }));
     setCreds(data.creds || {});
     setMode(data.setup?.mode || null);
     setSite(data.setup?.site || null);
     const loaded = toTours(data.tours || []);
+    savedTours.current = loaded.map((tour) => tour.id!);
     setToursState(loaded.length > 0 ? loaded : [emptyTour()]);
     return data;
   }, [token]);
@@ -402,11 +416,26 @@ export default function Wizard({ token, session }: { token: string; session: Ses
 
         const result = await callWizard<{
           tours?: { tour_id: string; name: string; slots_created: number }[];
-        }>("save-step", token, { step: "tours", data: { tours: payload } });
+        }>("save-step", token, {
+          step: "tours",
+          data: { tours: payload, removed: savedTours.current.filter((id) => !tours.some((tour) => tour.id === id)) },
+        });
 
         const created = (result.tours || []).reduce((sum, row) => sum + (row.slots_created || 0), 0);
         if (created > 0) setNote(`${created} departures added to your calendar`);
         await load();
+      } else if (section === "waiver") {
+        const risks = values.waiver_risks?.trim() || "";
+        const rules = values.waiver_rules?.trim() || "";
+        if (!risks && !rules) {
+          setSaveState("idle");
+          return;
+        }
+        const result = await callWizard<{ waiver_text: string }>("save-step", token, {
+          step: "waiver",
+          data: { risks, rules },
+        });
+        setValues((current) => ({ ...current, waiver_text: result.waiver_text }));
       } else {
         const data: Record<string, unknown> = {};
         for (const key of SECTION_KEYS[section]) {
@@ -453,8 +482,9 @@ export default function Wizard({ token, session }: { token: string; session: Ses
   useEffect(() => {
     if (!dirty.current) return;
     // Saving tours reloads them from the server, which would overwrite whatever
-    // the client is halfway through typing. That one screen saves on Continue only.
-    if (step.section === "tours") return;
+    // the client is halfway through typing. The waiver needs both answers. Those two
+    // screens save on Continue only.
+    if (step.section === "tours" || step.section === "waiver") return;
     const timer = setTimeout(() => {
       save().catch(() => {
         // Already surfaced in the error banner.
@@ -487,6 +517,7 @@ export default function Wizard({ token, session }: { token: string; session: Ses
 
   function move(to: number) {
     setValidationError("");
+    setSaveState("idle");
     const next = Math.min(Math.max(to, 0), STEPS.length - 1);
     setDir(next < index ? "back" : "forward");
     setIndex(next);
@@ -618,7 +649,9 @@ export default function Wizard({ token, session }: { token: string; session: Ses
     saveState === "saving" ? "Saving" : note || (saveState === "saved" ? "All changes saved" : "");
   const firstName = (values.name || session.client_name || "").trim().split(/\s+/)[0];
   const title = step.id === "welcome" && firstName ? `Hi ${firstName}. ${step.title}` : step.title;
-  const hasTour = tours.some((tour) => tour.name.trim());
+  // The server checks the same three things before it opens a site.
+  const canOpen =
+    tours.some((tour) => tour.name.trim() && (tour.slot_count || 0) > 0) && hasOwnWaiver(values.waiver_text);
   const savingTours = saveState === "saving" && step.section === "tours";
   const policy =
     step.id === "refunds" || step.id === "review"
@@ -643,7 +676,7 @@ export default function Wizard({ token, session }: { token: string; session: Ses
           ) : status ? (
             <Check />
           ) : null}
-          <span className="truncate">{status || "Saves automatically"}</span>
+          <span className="truncate">{status || (step.section === "tours" || step.section === "waiver" ? "Saves when you continue" : "Saves automatically")}</span>
         </span>
       </header>
 
@@ -754,7 +787,7 @@ export default function Wizard({ token, session }: { token: string; session: Ses
                   </button>
                 )}
                 {step.id === "review" ? (
-                  <button type="submit" className="btn-primary" disabled={opening || !hasTour}>
+                  <button type="submit" className="btn-primary" disabled={opening || !canOpen}>
                     {opening ? "Opening your site" : "Open my booking site"}
                   </button>
                 ) : (
